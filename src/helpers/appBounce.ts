@@ -17,10 +17,21 @@ export const renderAppBounce = (
   // custom scheme; an intent:// link aimed at our package opens the app
   // reliably and can't be picked up by another app.
   const ua = String(res.req?.headers?.['user-agent'] || '')
+  // On iPhone an older app also claims culturecards://, so use aries://,
+  // which only the current ARIES app registers.
+  const rest = opts.deepLink.startsWith('culturecards://')
+    ? opts.deepLink.slice('culturecards://'.length)
+    : null
   const deepLink =
-    /Android/i.test(ua) && opts.deepLink.startsWith('culturecards://')
-      ? `intent://${opts.deepLink.slice('culturecards://'.length)}#Intent;scheme=culturecards;package=${ANDROID_PACKAGE};end`
-      : opts.deepLink
+    rest === null
+      ? opts.deepLink
+      : /Android/i.test(ua)
+        ? `intent://${rest}#Intent;scheme=culturecards;package=${ANDROID_PACKAGE};end`
+        : /iPhone|iPad|iPod/i.test(ua)
+          ? `aries://${rest}`
+          : opts.deepLink
+  // An app build from before aries:// existed still gets a second try.
+  const fallbackLink = deepLink.startsWith('aries://') && rest !== null ? `culturecards://${rest}` : deepLink
   opts = { ...opts, deepLink }
   const esc = (s: string) =>
     s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
@@ -53,7 +64,7 @@ export const renderAppBounce = (
     <p>${esc(opts.body)}</p>
     <a href="${esc(opts.deepLink)}">${esc(opts.button || 'Return to ARIES')}</a>
   </div>
-  <script>window.location.replace(${JSON.stringify(opts.deepLink)}); setTimeout(function () { window.location.replace(${JSON.stringify(opts.deepLink)}) }, 600)</script>
+  <script>window.location.replace(${JSON.stringify(opts.deepLink)}); setTimeout(function () { window.location.replace(${JSON.stringify(fallbackLink)}) }, 1200)</script>
 </body>
 </html>`)
 }
