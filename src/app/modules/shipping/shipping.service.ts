@@ -171,6 +171,15 @@ const quoteRatesForProduct = async (input: {
 
 // ── Labels ──────────────────────────────────────────────────────────────────
 
+/** "USPS Ground Advantage", not "USPS GroundAdvantage", in tracking text. */
+const SERVICE_NAMES: Record<string, string> = {
+  GroundAdvantage: 'Ground Advantage',
+  Priority: 'Priority Mail',
+  Express: 'Priority Mail Express',
+}
+const serviceLabel = (carrier: string, service: string) =>
+  `${carrier} ${SERVICE_NAMES[service] || service}`.trim()
+
 /** Stops a double tap from buying two labels for one order. */
 const labelsInFlight = new Set<string>()
 
@@ -346,7 +355,7 @@ const buyLabelForOrder = async (
     order.trackingDetails.trackingNumber = label.trackingCode
     const labelCreated = {
       status: 'Label Created',
-      description: `${label.carrier} ${label.service} label created. Waiting for the seller to drop it off.`,
+      description: `${serviceLabel(label.carrier, label.service)} label created. Waiting for the seller to drop it off.`,
       location: `${from.city}, ${from.state}`,
       timestamp: new Date(),
     }
