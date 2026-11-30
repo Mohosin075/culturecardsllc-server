@@ -94,7 +94,8 @@ const verifyAccount = catchAsync(async (req: Request, res: Response) => {
 })
 
 const getRefreshToken = catchAsync(async (req: Request, res: Response) => {
-  const { refreshToken } = req.cookies
+  // The mobile app sends it in the body; the web dashboard uses the cookie.
+  const refreshToken = req.body?.refreshToken || req.cookies?.refreshToken
   const result = await CustomAuthServices.getRefreshToken(refreshToken)
   sendResponse(res, {
     statusCode: StatusCodes.OK,
