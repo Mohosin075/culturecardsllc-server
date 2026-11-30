@@ -217,7 +217,7 @@ const createTipIntent = async (
     platformFee: 0,
     totalCharged: fees.totalCharged,
     sellerNetAmount: fees.sellerNetAmount,
-    publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || 'pk_test_51NJLdJF5nDLFMGmox0iseTJZp42wfLi6Ub41OGs7hoMl0GSFe93a0My7PxdF2eKsxV1rvUf8vVw4p6jl9h9pCmEQ00WSln5w44',
+    publishableKey: config.stripe.publishableKey,
   }
 }
 

@@ -54,6 +54,8 @@ export default {
   },
   stripe: {
     stripeSecretKey: envVars.STRIPE_API_SECRET,
+    /** pk_ key of the same account and mode; handed to the app for PaymentSheet. */
+    publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || '',
     webhookSecret: envVars.WEBHOOK_SECRET,
     /**
      * Stripe signs events from connected (seller) accounts with the secret of

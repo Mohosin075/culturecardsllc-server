@@ -2,9 +2,12 @@ name: Server fix - switch Stripe key
 
 # Run by hand from the Actions tab, after adding the repository secret
 # NEW_STRIPE_API_SECRET (the sk_test_/sk_live_ key of the Stripe account the
-# app uses). On the server it:
+# app uses) and, optionally, NEW_STRIPE_PUBLISHABLE_KEY (the pk_ key of the
+# same account and mode; the API hands it to the app for PaymentSheet).
+# On the server it:
 #   1. backs up .env to .env.bak-<timestamp>
-#   2. replaces only STRIPE_API_SECRET and the two Stripe Connect URLs
+#   2. replaces only STRIPE_API_SECRET, STRIPE_PUBLISHABLE_KEY (when given)
+#      and the two Stripe Connect URLs
 #   3. reloads the API
 # Nothing else in .env is touched. The key is never printed; a short hash of
 # its account part is shown so it can be matched against the app's key.
@@ -19,12 +22,13 @@ jobs:
         uses: appleboy/ssh-action@v1.0.3
         env:
           NEW_STRIPE_API_SECRET: ${{ secrets.NEW_STRIPE_API_SECRET }}
+          NEW_STRIPE_PUBLISHABLE_KEY: ${{ secrets.NEW_STRIPE_PUBLISHABLE_KEY }}
         with:
           host: ${{ secrets.SERVER_HOST || '34.225.44.39' }}
           username: ${{ secrets.SERVER_USER || 'ubuntu' }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: 22
-          envs: NEW_STRIPE_API_SECRET
+          envs: NEW_STRIPE_API_SECRET,NEW_STRIPE_PUBLISHABLE_KEY
           script: |
             set -e
             cd /var/www/culturecardsllc-server
@@ -32,6 +36,12 @@ jobs:
               sk_test_*|sk_live_*) ;;
               *) echo "NEW_STRIPE_API_SECRET is missing or is not a Stripe secret key. Nothing changed."; exit 1 ;;
             esac
+            if [ -n "$NEW_STRIPE_PUBLISHABLE_KEY" ]; then
+              case "$NEW_STRIPE_API_SECRET:$NEW_STRIPE_PUBLISHABLE_KEY" in
+                sk_test_*:pk_test_*|sk_live_*:pk_live_*) ;;
+                *) echo "The secret and publishable keys are not the same mode (test/live) or the pk_ value is wrong. Nothing changed."; exit 1 ;;
+              esac
+            fi
 
             backup=".env.bak-$(date +%Y%m%d-%H%M%S)"
             cp -p .env "$backup"
@@ -45,12 +55,21 @@ jobs:
               rm -f .env.tmp
             }
             setvar STRIPE_API_SECRET "$NEW_STRIPE_API_SECRET"
+            if [ -n "$NEW_STRIPE_PUBLISHABLE_KEY" ]; then
+              setvar STRIPE_PUBLISHABLE_KEY "$NEW_STRIPE_PUBLISHABLE_KEY"
+            fi
             setvar STRIPE_CONNECT_RETURN_URL "https://api.areisco.com/api/v1/seller/stripe/return"
             setvar STRIPE_CONNECT_REFRESH_URL "https://api.areisco.com/api/v1/seller/stripe/refresh"
 
             key=$(grep '^STRIPE_API_SECRET=' .env | head -1); key=${key#STRIPE_API_SECRET=}
             frag=$(printf %s "$key" | sed -E 's/^(sk|rk)_(test|live)_//' | cut -c1-14)
             echo "== new account fragment hash: $(printf %s "$frag" | sha256sum | cut -c1-16)"
+            pk=$(grep '^STRIPE_PUBLISHABLE_KEY=' .env | head -1); pk=${pk#STRIPE_PUBLISHABLE_KEY=}
+            case "$pk" in
+              pk_live_*) echo "== publishable key mode: LIVE" ;;
+              pk_test_*) echo "== publishable key mode: test" ;;
+              *) echo "== publishable key: NOT SET (in-app payments will fail)" ;;
+            esac
             echo "== Stripe settings now present (names only):"
             grep -oE '^STRIPE[A-Z0-9_]*' .env | sort -u
 

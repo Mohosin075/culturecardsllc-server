@@ -1,6 +1,7 @@
 import { StatusCodes } from 'http-status-codes'
 import { Types } from 'mongoose'
 import stripe from '../../../config/stripe'
+import config from '../../../config'
 import ApiError from '../../../errors/ApiError'
 import { Payment } from '../payment/payment.model'
 import { MarketplaceCharge } from '../payment/marketplaceCharge'
@@ -155,7 +156,7 @@ const createWinIntent = async (
     clientSecret: intent.client_secret,
     paymentIntentId: intent.id,
     stripeAccountId: account,
-    publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || '',
+    publishableKey: config.stripe.publishableKey,
     amount: Number(payment.amount),
   }
 }
