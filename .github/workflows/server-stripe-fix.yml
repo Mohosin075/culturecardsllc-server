@@ -32,6 +32,12 @@ jobs:
           script: |
             set -e
             cd /var/www/culturecardsllc-server
+            # Pasted secrets often carry spaces, quotes or a newline.
+            NEW_STRIPE_API_SECRET=$(printf %s "$NEW_STRIPE_API_SECRET" | tr -d '"'"'"' \r\n\t')
+            NEW_STRIPE_PUBLISHABLE_KEY=$(printf %s "$NEW_STRIPE_PUBLISHABLE_KEY" | tr -d '"'"'"' \r\n\t')
+            kind() { case "$1" in sk_live_*) echo "secret, live";; sk_test_*) echo "secret, test";; rk_live_*) echo "RESTRICTED, live";; rk_test_*) echo "RESTRICTED, test";; pk_live_*) echo "PUBLISHABLE, live";; pk_test_*) echo "PUBLISHABLE, test";; "") echo "empty";; *) echo "unknown (length ${#1})";; esac; }
+            echo "== NEW_STRIPE_API_SECRET looks like: $(kind "$NEW_STRIPE_API_SECRET")"
+            echo "== NEW_STRIPE_PUBLISHABLE_KEY looks like: $(kind "$NEW_STRIPE_PUBLISHABLE_KEY")"
             case "$NEW_STRIPE_API_SECRET" in
               sk_test_*|sk_live_*) ;;
               *) echo "NEW_STRIPE_API_SECRET is missing or is not a Stripe secret key. Nothing changed."; exit 1 ;;
