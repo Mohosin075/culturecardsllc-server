@@ -25,4 +25,5 @@ jobs:
             done
             echo "== pm2 NODE_ENV: $(pm2 jlist 2>/dev/null | grep -o '"NODE_ENV":"[^"]*"' | head -1 || echo unknown)"
             echo "== nginx proxy headers for the API:"
-            sudo grep -rhE 'proxy_pass|X-Forwarded-For|X-Real-IP|X-Forwarded-Proto' /etc/nginx/sites-enabled/ 2>/dev/null | sed 's/^[ \t]*//' | sort -u
+            sudo -n nginx -T 2>/dev/null | grep -E 'server_name|proxy_pass|X-Forwarded-For|X-Real-IP|X-Forwarded-Proto' | sed 's/^[ \t]*//' | sort -u || echo "(could not read nginx config)"
+            echo "== API answers directly on: $(sudo -n ss -ltnp 2>/dev/null | grep -oE ':(5000|5001|3000|8080)\b' | sort -u | tr '\n' ' ')"
