@@ -1,0 +1,43 @@
+name: Server setup - create dashboard admin
+
+# Run by hand from the Actions tab. Creates a dashboard admin for the email
+# given. The password comes from the repository secret NEW_ADMIN_PASSWORD if
+# it is set; otherwise a random one is used and the admin sets their own with
+# "Forgot Password" on the dashboard. Nothing changes if the email is taken.
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: 'Admin email'
+        required: true
+      role:
+        description: 'Role'
+        type: choice
+        options: [super_admin, admin]
+        default: super_admin
+      name:
+        description: 'Display name'
+        required: false
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create admin on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          NEW_ADMIN_EMAIL: ${{ github.event.inputs.email }}
+          NEW_ADMIN_ROLE: ${{ github.event.inputs.role }}
+          NEW_ADMIN_NAME: ${{ github.event.inputs.name }}
+          NEW_ADMIN_PASSWORD: ${{ secrets.NEW_ADMIN_PASSWORD }}
+        with:
+          host: ${{ secrets.SERVER_HOST || '34.225.44.39' }}
+          username: ${{ secrets.SERVER_USER || 'ubuntu' }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: 22
+          envs: NEW_ADMIN_EMAIL,NEW_ADMIN_ROLE,NEW_ADMIN_NAME,NEW_ADMIN_PASSWORD
+          script: |
+            set -e
+            cd /var/www/culturecardsllc-server
+            [ -f dist/scripts/create_admin_account.js ] || { echo "Script is not deployed yet; wait for the deploy to finish."; exit 1; }
+            node dist/scripts/create_admin_account.js
