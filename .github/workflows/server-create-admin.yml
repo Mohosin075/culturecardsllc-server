@@ -18,6 +18,10 @@ on:
       name:
         description: 'Display name'
         required: false
+      grant_existing:
+        description: 'If the email already has an app account, add the admin role to it'
+        type: boolean
+        default: false
 
 jobs:
   create:
@@ -30,12 +34,13 @@ jobs:
           NEW_ADMIN_ROLE: ${{ github.event.inputs.role }}
           NEW_ADMIN_NAME: ${{ github.event.inputs.name }}
           NEW_ADMIN_PASSWORD: ${{ secrets.NEW_ADMIN_PASSWORD }}
+          GRANT_EXISTING: ${{ github.event.inputs.grant_existing == 'true' && '1' || '0' }}
         with:
           host: ${{ secrets.SERVER_HOST || '34.225.44.39' }}
           username: ${{ secrets.SERVER_USER || 'ubuntu' }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: 22
-          envs: NEW_ADMIN_EMAIL,NEW_ADMIN_ROLE,NEW_ADMIN_NAME,NEW_ADMIN_PASSWORD
+          envs: NEW_ADMIN_EMAIL,NEW_ADMIN_ROLE,NEW_ADMIN_NAME,NEW_ADMIN_PASSWORD,GRANT_EXISTING
           script: |
             set -e
             cd /var/www/culturecardsllc-server

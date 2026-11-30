@@ -6,8 +6,10 @@
  *
  * Without NEW_ADMIN_PASSWORD a random one nobody knows is set; the admin then
  * uses "Forgot Password" on the dashboard. The password is never printed.
- * If any account already uses the email, nothing is changed: an app account
- * should not silently become an admin.
+ * If an account already uses the email, nothing is changed unless
+ * GRANT_EXISTING=1: then the role is added to that account (its app roles and
+ * active role stay as they are) and NEW_ADMIN_PASSWORD, if set, replaces its
+ * password.
  */
 import crypto from 'crypto'
 import mongoose from 'mongoose'
@@ -20,6 +22,7 @@ const role =
   process.env.NEW_ADMIN_ROLE === 'admin' ? USER_ROLES.ADMIN : USER_ROLES.SUPER_ADMIN
 const name = (process.env.NEW_ADMIN_NAME || '').trim() || 'ARIES Admin'
 const given = process.env.NEW_ADMIN_PASSWORD || ''
+const grantExisting = process.env.GRANT_EXISTING === '1'
 
 const run = async () => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -29,6 +32,20 @@ const run = async () => {
     throw new Error('NEW_ADMIN_PASSWORD is shorter than 8 characters. Nothing changed.')
   }
   await mongoose.connect(config.database_url as string)
+
+  if (grantExisting) {
+    const user: any = await User.findOne({ email })
+    if (user) {
+      if (!user.roles.includes(role)) user.roles.push(role)
+      if (given) user.password = given
+      user.verified = true
+      await user.save()
+      console.log(`== ${email} now has roles: ${user.roles.join(', ')} (app role unchanged: ${user.activeRole})`)
+      console.log(given ? '== password replaced with the NEW_ADMIN_PASSWORD secret' : '== password unchanged')
+      await mongoose.disconnect()
+      return
+    }
+  }
 
   const existing: any = await User.findOne({ email }).select('roles status').lean()
   if (existing) {

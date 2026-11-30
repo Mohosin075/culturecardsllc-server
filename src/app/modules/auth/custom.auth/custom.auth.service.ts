@@ -183,10 +183,16 @@ const adminLogin = async (payload: ILoginData): Promise<IAuthResponse> => {
     )
   }
 
+  // The dashboard always signs in as the admin role, even when the same
+  // account also buys or sells in the app (its activeRole may be seller).
+  const dashboardRole = isUserExist.roles.includes(USER_ROLES.SUPER_ADMIN)
+    ? USER_ROLES.SUPER_ADMIN
+    : USER_ROLES.ADMIN
+
   //tokens
   const tokens = AuthHelper.createToken(
     isUserExist._id,
-    isUserExist.activeRole,
+    dashboardRole,
     isUserExist.name!,
     isUserExist.email!,
   )
@@ -194,7 +200,7 @@ const adminLogin = async (payload: ILoginData): Promise<IAuthResponse> => {
   return authResponse(
     StatusCodes.OK,
     `Welcome back ${isUserExist.name}`,
-    isUserExist.activeRole,
+    dashboardRole,
     tokens.accessToken,
     tokens.refreshToken,
   )
