@@ -20,6 +20,11 @@ import { LegalRoutes } from './app/modules/public/legal.route'
 
 const app = express()
 
+// The API sits behind nginx on the same machine, which sets X-Forwarded-For
+// and X-Forwarded-Proto. Trust that one hop so the rate limiter counts real
+// client IPs (not nginx's) and secure cookies work over HTTPS.
+app.set('trust proxy', 1)
+
 // ✅ CORS MUST be first — before helmet, session, passport, everything
 // This ensures preflight OPTIONS requests get correct headers
 app.use(

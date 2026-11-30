@@ -1,0 +1,47 @@
+name: Server setup - set NODE_ENV
+
+# Run by hand from the Actions tab. Backs up .env, sets NODE_ENV to the chosen
+# value and reloads the API. "production" turns on the API rate limiter,
+# secure cookies and hides test-only shortcuts; "development" undoes it.
+on:
+  workflow_dispatch:
+    inputs:
+      node_env:
+        description: 'NODE_ENV for the API'
+        type: choice
+        options: [production, development]
+        default: production
+
+jobs:
+  set:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set NODE_ENV on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          NEW_NODE_ENV: ${{ github.event.inputs.node_env }}
+        with:
+          host: ${{ secrets.SERVER_HOST || '34.225.44.39' }}
+          username: ${{ secrets.SERVER_USER || 'ubuntu' }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: 22
+          envs: NEW_NODE_ENV
+          script: |
+            set -e
+            cd /var/www/culturecardsllc-server
+            case "$NEW_NODE_ENV" in production|development) ;; *) echo "Unexpected value. Nothing changed."; exit 1 ;; esac
+            backup=".env.bak-$(date +%Y%m%d-%H%M%S)"
+            cp -p .env "$backup"
+            echo "== backup saved: $backup"
+            grep -v '^NODE_ENV=' .env > .env.tmp || true
+            printf 'NODE_ENV=%s\n' "$NEW_NODE_ENV" >> .env.tmp
+            cat .env.tmp > .env
+            rm -f .env.tmp
+            echo "== NODE_ENV=$(grep '^NODE_ENV=' .env | cut -d= -f2)"
+            pm2 reload culturecards-api --update-env
+            pm2 save
+            sleep 6
+            echo "== API health: $(curl -s -o /dev/null -w '%{http_code}' https://api.areisco.com/api/v1/category/popular-categories || echo unreachable)"
+            echo "== rate limit header: $(curl -s -D - -o /dev/null https://api.areisco.com/api/v1/category/popular-categories | grep -i '^ratelimit' | tr -d '\r' | tr '\n' ' ')"
+            echo "== recent proxy/limiter warnings:"
+            pm2 logs culturecards-api --lines 200 --nostream 2>/dev/null | grep -iE 'ERR_ERL|trust proxy|X-Forwarded' | tail -5 || true
