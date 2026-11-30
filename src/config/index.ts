@@ -77,6 +77,14 @@ export default {
     /** Only once Shippo support turns on HMAC signing for the account. */
     shippoWebhookSecret: process.env.SHIPPO_WEBHOOK_SECRET,
     /**
+     * Shippo refuses a label whose sender has no email, and sellers' ship-from
+     * addresses have none, so ARIES's own address stands in. It also keeps
+     * sellers' and buyers' personal emails off the carrier's records.
+     */
+    contactEmail:
+      process.env.SHIPPING_CONTACT_EMAIL ||
+      (process.env.EMAIL_FROM || '').match(/[^\s<>]+@[^\s<>]+/)?.[0],
+    /**
      * Where trade items go for authentication, and the sender on the labels
      * that ship them back. Address from the client (2026-11-25); the name and
      * phone are still to be confirmed, so both come from the env.

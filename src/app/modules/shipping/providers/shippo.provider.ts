@@ -95,7 +95,7 @@ const toShippoAddress = (a: ShippingAddress) => ({
   zip: a.zip,
   country: a.country,
   phone: a.phone,
-  email: a.email,
+  email: a.email || config.shipping.contactEmail,
 })
 
 const fromShippoAddress = (a: any): ShippingAddress => ({
