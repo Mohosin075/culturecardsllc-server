@@ -35,16 +35,16 @@ jobs:
             # Pasted secrets often carry spaces, quotes or a newline.
             NEW_STRIPE_API_SECRET=$(printf %s "$NEW_STRIPE_API_SECRET" | tr -d '"'"'"' \r\n\t')
             NEW_STRIPE_PUBLISHABLE_KEY=$(printf %s "$NEW_STRIPE_PUBLISHABLE_KEY" | tr -d '"'"'"' \r\n\t')
-            kind() { case "$1" in sk_live_*) echo "secret, live";; sk_test_*) echo "secret, test";; rk_live_*) echo "RESTRICTED, live";; rk_test_*) echo "RESTRICTED, test";; pk_live_*) echo "PUBLISHABLE, live";; pk_test_*) echo "PUBLISHABLE, test";; "") echo "empty";; *) echo "unknown (length ${#1})";; esac; }
+            kind() { case "$1" in sk_live_*) echo "secret, live";; sk_test_*) echo "secret, test";; rk_live_*) echo "restricted, live";; rk_test_*) echo "restricted, test";; pk_live_*) echo "PUBLISHABLE, live";; pk_test_*) echo "PUBLISHABLE, test";; "") echo "empty";; *) echo "unknown (length ${#1})";; esac; }
             echo "== NEW_STRIPE_API_SECRET looks like: $(kind "$NEW_STRIPE_API_SECRET")"
             echo "== NEW_STRIPE_PUBLISHABLE_KEY looks like: $(kind "$NEW_STRIPE_PUBLISHABLE_KEY")"
             case "$NEW_STRIPE_API_SECRET" in
-              sk_test_*|sk_live_*) ;;
+              sk_test_*|sk_live_*|rk_test_*|rk_live_*) ;;
               *) echo "NEW_STRIPE_API_SECRET is missing or is not a Stripe secret key. Nothing changed."; exit 1 ;;
             esac
             if [ -n "$NEW_STRIPE_PUBLISHABLE_KEY" ]; then
               case "$NEW_STRIPE_API_SECRET:$NEW_STRIPE_PUBLISHABLE_KEY" in
-                sk_test_*:pk_test_*|sk_live_*:pk_live_*) ;;
+                sk_test_*:pk_test_*|sk_live_*:pk_live_*|rk_test_*:pk_test_*|rk_live_*:pk_live_*) ;;
                 *) echo "The secret and publishable keys are not the same mode (test/live) or the pk_ value is wrong. Nothing changed."; exit 1 ;;
               esac
             fi
