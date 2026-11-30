@@ -1,0 +1,33 @@
+name: Server fix - remove test products
+
+# Run by hand from the Actions tab. Lists the QA/test listings on prod
+# (exact titles in src/scripts/remove_test_products.ts) with anything that
+# points at them. With "apply" on, it backs them up to backups/ on the server
+# and deletes only the ones no order, auction or trade refers to.
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Remove them (off = list only)'
+        type: boolean
+        default: false
+
+jobs:
+  remove:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Remove test products on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          APPLY: ${{ github.event.inputs.apply == 'true' && '1' || '0' }}
+        with:
+          host: ${{ secrets.SERVER_HOST || '34.225.44.39' }}
+          username: ${{ secrets.SERVER_USER || 'ubuntu' }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: 22
+          envs: APPLY
+          script: |
+            set -e
+            cd /var/www/culturecardsllc-server
+            [ -f dist/scripts/remove_test_products.js ] || { echo "Script is not deployed yet; wait for the deploy to finish."; exit 1; }
+            node dist/scripts/remove_test_products.js

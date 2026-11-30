@@ -12,3 +12,6 @@ firebase-service-account.json
 *.pem
 deploy-key.pem
 dist
+
+# Server-side data backups written by maintenance scripts
+backups/
