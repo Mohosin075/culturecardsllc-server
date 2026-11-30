@@ -25,6 +25,53 @@ const EMPTY_STRIPE_STATE: ISellerStripeState = {
 }
 
 /**
+ * A seller's saved Stripe account that this server's key cannot see — opened
+ * in test mode before the switch to live keys. Forget it so the seller is
+ * asked to set up payouts again instead of being shown a stale "ready".
+ */
+const forgetUnknownStripeAccount = async (
+  application: ISellerApplication & { save: () => Promise<any> },
+): Promise<void> => {
+  const previous = application.stripe?.accountId
+  application.stripe = { ...EMPTY_STRIPE_STATE }
+  await application.save()
+  await User.updateOne(
+    { _id: application.userId, stripeConnectedAccountId: previous },
+    { $unset: { stripeConnectedAccountId: 1 }, $set: { isStripeConnected: false } },
+  )
+  console.warn(
+    `[SellerConnect] Forgot Stripe account ${previous} for seller ${application.userId}: not found with the current key`,
+  )
+}
+
+/**
+ * The seller's usable Stripe account id, opening a new account when there is
+ * none or the saved one does not exist for the current key.
+ */
+const ensureUsableStripeAccount = async (
+  application: ISellerApplication & { save: () => Promise<any> },
+  email?: string,
+): Promise<string> => {
+  const saved = application.stripe?.accountId
+  if (saved) {
+    const account = await StripeConnectService.retrieveAccountIfExists(saved)
+    if (account) return saved
+    await forgetUnknownStripeAccount(application)
+  }
+  const account = await StripeConnectService.createConnectedAccount({
+    userId: application.userId.toString(),
+    email,
+  })
+  application.stripe = StripeConnectService.mapAccountToState(account)
+  await application.save()
+  await User.updateOne(
+    { _id: application.userId },
+    { $set: { stripeConnectedAccountId: account.id, isStripeConnected: false } },
+  )
+  return account.id
+}
+
+/**
  * Stripe reports requirements as dotted keys (`individual.verification.document`).
  * Turn them into something a seller can read.
  */
@@ -118,9 +165,13 @@ const syncApplicationWithStripe = async (
   if (!application.stripe?.accountId) return application
 
   try {
-    const account = await StripeConnectService.retrieveAccount(
+    const account = await StripeConnectService.retrieveAccountIfExists(
       application.stripe.accountId,
     )
+    if (!account) {
+      await forgetUnknownStripeAccount(application)
+      return application
+    }
     application.stripe = StripeConnectService.mapAccountToState(account)
 
     // Stripe form finished -> hand over to the ARIES admin queue.
@@ -189,6 +240,14 @@ const applyAsSeller = async (
   // admin queue never shows an application with no Stripe account behind it.
   // On a re-apply the existing connected account is reused.
   let stripeState = application?.stripe
+  if (
+    stripeState?.accountId &&
+    application &&
+    !(await StripeConnectService.retrieveAccountIfExists(stripeState.accountId))
+  ) {
+    await forgetUnknownStripeAccount(application as any)
+    stripeState = application.stripe
+  }
   if (!stripeState?.accountId) {
     const account = await StripeConnectService.createConnectedAccount({
       userId: user.userId.toString(),
@@ -271,16 +330,14 @@ const getOnboardingLink = async (
       'Submit your seller application first.',
     )
   }
-  if (!application.stripe?.accountId) {
-    throw new ApiError(
-      StatusCodes.BAD_REQUEST,
-      'No Stripe account is attached to this application yet.',
-    )
-  }
-
-  const onboardingUrl = await StripeConnectService.createOnboardingLink(
-    application.stripe.accountId,
+  // Opens a fresh account when the saved one predates the live keys.
+  const userData = await User.findById(user.userId).select('email')
+  const accountId = await ensureUsableStripeAccount(
+    application as any,
+    userData?.email,
   )
+
+  const onboardingUrl = await StripeConnectService.createOnboardingLink(accountId)
   return { onboardingUrl }
 }
 

@@ -1,0 +1,33 @@
+name: Server fix - forget sellers' test-mode Stripe accounts
+
+# Run by hand from the Actions tab after the switch to live Stripe keys.
+# Checks every seller's saved Stripe account with the server's current key and
+# clears the ones Stripe does not know (opened in test mode), so those sellers
+# are asked to set up payouts again. Leave "apply" off first to see the list.
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Make the changes (off = report only)'
+        type: boolean
+        default: false
+
+jobs:
+  forget:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check seller Stripe accounts on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          APPLY: ${{ github.event.inputs.apply == 'true' && '1' || '0' }}
+        with:
+          host: ${{ secrets.SERVER_HOST || '34.225.44.39' }}
+          username: ${{ secrets.SERVER_USER || 'ubuntu' }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: 22
+          envs: APPLY
+          script: |
+            set -e
+            cd /var/www/culturecardsllc-server
+            [ -f dist/scripts/forget_unknown_stripe_accounts.js ] || { echo "Script is not deployed yet; wait for the deploy to finish."; exit 1; }
+            node dist/scripts/forget_unknown_stripe_accounts.js

@@ -174,6 +174,27 @@ export const retrieveAccount = async (
 }
 
 /**
+ * Stripe's answer for an account this key cannot see: one opened in test mode
+ * (or on another platform) before the server moved to its live keys.
+ */
+export const isUnknownAccountError = (error: unknown): boolean =>
+  error instanceof Stripe.errors.StripeError &&
+  (error.code === 'account_invalid' || error.code === 'resource_missing')
+
+/** Like retrieveAccount, but null when the account does not exist for this key. */
+export const retrieveAccountIfExists = async (
+  accountId: string,
+): Promise<Stripe.Account | null> => {
+  requireStripe()
+  try {
+    return await stripe.accounts.retrieve(accountId)
+  } catch (error) {
+    if (isUnknownAccountError(error)) return null
+    return callStripe('account retrieve', () => Promise.reject(error))
+  }
+}
+
+/**
  * A one-time URL into Stripe's hosted onboarding. Links expire within minutes,
  * so a fresh one is minted every time the seller taps "continue".
  */
@@ -260,6 +281,7 @@ export const StripeConnectService = {
   mapAccountToState,
   createConnectedAccount,
   retrieveAccount,
+  retrieveAccountIfExists,
   createOnboardingLink,
   createLoginLink,
 }
