@@ -1,14 +1,15 @@
 name: Server fix - remove test products
 
 # Run by hand from the Actions tab. Lists the QA/test listings on prod
-# (exact titles in src/scripts/remove_test_products.ts) with anything that
-# points at them. With "apply" on, it backs them up to backups/ on the server
-# and deletes only the ones no order, auction or trade refers to.
+# (exact titles in src/scripts/remove_test_products.ts) and the test orders,
+# auction items, trades and their records built on them, with the accounts
+# involved. With "apply" on, it backs everything up to backups/ on the server
+# and deletes it; live streams are kept.
 on:
   workflow_dispatch:
     inputs:
       apply:
-        description: 'Remove them (off = list only)'
+        description: 'Remove them and their test data (off = list only)'
         type: boolean
         default: false
 
