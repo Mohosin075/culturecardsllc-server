@@ -1,0 +1,29 @@
+name: Server setup - App Review accounts
+
+# Run by hand from the Actions tab, after adding the repository secret
+# REVIEW_ACCOUNT_PASSWORD (at least 10 characters). Creates or refreshes the
+# buyer and seller accounts that App Store / Google Play reviewers sign in
+# with (review.buyer@areisco.com, review.seller@areisco.com). Existing data on
+# those accounts is kept; the password is never printed.
+on:
+  workflow_dispatch:
+
+jobs:
+  accounts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create review accounts on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          REVIEW_ACCOUNT_PASSWORD: ${{ secrets.REVIEW_ACCOUNT_PASSWORD }}
+        with:
+          host: ${{ secrets.SERVER_HOST || '34.225.44.39' }}
+          username: ${{ secrets.SERVER_USER || 'ubuntu' }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: 22
+          envs: REVIEW_ACCOUNT_PASSWORD
+          script: |
+            set -e
+            cd /var/www/culturecardsllc-server
+            [ -f dist/scripts/create_review_accounts.js ] || { echo "Script is not deployed yet; wait for the deploy to finish."; exit 1; }
+            node dist/scripts/create_review_accounts.js
