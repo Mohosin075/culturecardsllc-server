@@ -62,9 +62,10 @@ const globalErrorHandler: ErrorRequestHandler = (
     success: false,
     message,
     errorMessages,
-    // Only on a developer's machine; prod had no NODE_ENV=production and leaked
-    // file paths in every error response.
-    stack: config.node_env === 'development' ? error?.stack : undefined,
+    // Opt-in only (SHOW_ERROR_STACK=true on a developer's machine). Prod runs
+    // with NODE_ENV=development, so keying this on NODE_ENV leaked server file
+    // paths in every error response. Stacks are still in the server logs.
+    stack: process.env.SHOW_ERROR_STACK === 'true' ? error?.stack : undefined,
   })
 }
 
