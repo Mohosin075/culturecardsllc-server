@@ -43,6 +43,13 @@ router.post(
   ShippingControllers.buyLabelForOrder,
 )
 
+// The seller voids an unused label (wrong package, cancelled sale).
+router.post(
+  '/orders/:orderId/label/void',
+  auth(...ANY_USER),
+  ShippingControllers.voidLabelForOrder,
+)
+
 // Mock provider only: advance a package's tracking by one step.
 router.post(
   '/orders/:orderId/simulate-tracking',

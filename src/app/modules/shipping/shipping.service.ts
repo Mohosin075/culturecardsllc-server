@@ -374,20 +374,57 @@ const buyLabelForOrder = async (
   }
 }
 
-/** Voids an unused label so ARIES gets the postage back. */
-const voidLabelForOrder = async (orderId: string) => {
+/**
+ * Voids an unused label so ARIES gets the postage back, for example when the
+ * seller picked the wrong package. Every order sharing that label (a show's
+ * bundle) loses it too, and the seller can buy a fresh one afterwards.
+ */
+const voidLabelForOrder = async (user: JwtPayload, orderId: string) => {
+  if (!Types.ObjectId.isValid(orderId)) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, 'Invalid order id.')
+  }
   const order = await Order.findById(orderId)
-  if (!order?.shipment?.shipmentId || order.shipment.refundedAt) return order
-  if (order.shipment.trackingStatus && order.shipment.trackingStatus !== 'pre_transit') {
+  if (!order) throw new ApiError(StatusCodes.NOT_FOUND, 'Order not found.')
+  if (String(order.sellerId) !== String(user.userId) && !isAdmin(user)) {
+    throw new ApiError(
+      StatusCodes.FORBIDDEN,
+      'Only the seller can void the label for this order.',
+    )
+  }
+  const shipment = order.shipment
+  if (!shipment?.shipmentId || shipment.refundedAt) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, 'This order has no label to void.')
+  }
+  if (shipment.trackingStatus && shipment.trackingStatus !== 'pre_transit') {
     throw new ApiError(
       StatusCodes.BAD_REQUEST,
       'This package is already with the carrier, so its label cannot be voided.',
     )
   }
-  await getShippingProvider().refundLabel(order.shipment.shipmentId)
-  order.shipment.refundedAt = new Date()
-  await order.save()
-  return order
+  const provider = getShippingProvider()
+  if (shipment.provider !== provider.name) {
+    throw new ApiError(
+      StatusCodes.CONFLICT,
+      'This label was bought through a different shipping service, so it cannot be voided here. Please contact support.',
+    )
+  }
+
+  await provider.refundLabel(shipment.shipmentId)
+
+  const voided = {
+    status: 'Label Voided',
+    description: 'The seller voided this shipping label. A new label will be created before shipping.',
+    timestamp: new Date(),
+  }
+  await Order.updateMany(
+    { 'shipment.shipmentId': shipment.shipmentId },
+    {
+      $set: { 'shipment.refundedAt': new Date() },
+      $unset: { shippingLabelUrl: '', 'trackingDetails.trackingNumber': '' },
+      $push: { 'trackingDetails.journeyUpdates': voided },
+    },
+  )
+  return Order.findById(orderId)
 }
 
 // ── Tracking ────────────────────────────────────────────────────────────────

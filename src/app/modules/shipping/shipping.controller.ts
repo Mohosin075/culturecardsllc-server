@@ -63,6 +63,17 @@ const buyLabelForOrder = catchAsync(async (req: Request, res: Response) => {
   })
 })
 
+const voidLabelForOrder = catchAsync(async (req: Request, res: Response) => {
+  const user = req.user as JwtPayload
+  const result = await ShippingServices.voidLabelForOrder(user, req.params.orderId)
+  sendResponse(res, {
+    statusCode: StatusCodes.OK,
+    success: true,
+    message: 'Shipping label voided. The postage will be refunded.',
+    data: result,
+  })
+})
+
 const simulateTrackingStep = catchAsync(async (req: Request, res: Response) => {
   const result = await ShippingServices.simulateTrackingStep(req.params.orderId)
   sendResponse(res, {
@@ -79,5 +90,6 @@ export const ShippingControllers = {
   setShipFromAddress,
   quoteRates,
   buyLabelForOrder,
+  voidLabelForOrder,
   simulateTrackingStep,
 }
