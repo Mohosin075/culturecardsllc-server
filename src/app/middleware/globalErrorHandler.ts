@@ -62,7 +62,9 @@ const globalErrorHandler: ErrorRequestHandler = (
     success: false,
     message,
     errorMessages,
-    stack: config.node_env === 'production' ? undefined : error?.stack,
+    // Only on a developer's machine; prod had no NODE_ENV=production and leaked
+    // file paths in every error response.
+    stack: config.node_env === 'development' ? error?.stack : undefined,
   })
 }
 
