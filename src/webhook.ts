@@ -149,24 +149,36 @@ webhookApp.post(
   },
 )
 
-// EasyPost tracking updates. Needs the raw body to check the HMAC signature,
-// so it lives here with the Stripe webhook, before the JSON body parser.
+// Carrier tracking updates (EasyPost or Shippo, whichever SHIPPING_PROVIDER
+// names). They need the raw body to check signatures, so they live here with
+// the Stripe webhook, before the JSON body parser.
+const trackingWebhook = (label: string) => async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    const rawBody = Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.from(req.body || '', 'utf8')
+    await ShippingServices.handleTrackingWebhook(rawBody, req.headers, req.query)
+    res.status(200).json({ received: true })
+  } catch (error: any) {
+    const status = error?.statusCode || 500
+    console.error(`[${label} webhook]`, status, error?.message)
+    res.status(status).json({ error: error?.message || 'Webhook failed' })
+  }
+}
+
 webhookApp.post(
   '/webhook/easypost',
   express.raw({ type: 'application/json' }),
-  async (req: Request, res: Response): Promise<void> => {
-    try {
-      const rawBody = Buffer.isBuffer(req.body)
-        ? req.body
-        : Buffer.from(req.body || '', 'utf8')
-      await ShippingServices.handleEasyPostWebhook(rawBody, req.headers)
-      res.status(200).json({ received: true })
-    } catch (error: any) {
-      const status = error?.statusCode || 500
-      console.error('[EasyPost webhook]', status, error?.message)
-      res.status(status).json({ error: error?.message || 'Webhook failed' })
-    }
-  },
+  trackingWebhook('EasyPost'),
+)
+
+webhookApp.post(
+  '/webhook/shippo',
+  express.raw({ type: '*/*' }),
+  trackingWebhook('Shippo'),
 )
 
 export default webhookApp

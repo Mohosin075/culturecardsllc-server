@@ -113,7 +113,7 @@ const OrderSchema = new Schema<IOrder>(
       index: true,
     },
     shipment: {
-      provider: { type: String, enum: ['mock', 'easypost'] },
+      provider: { type: String, enum: ['mock', 'easypost', 'shippo'] },
       shipmentId: { type: String },
       rateId: { type: String },
       carrier: { type: String },

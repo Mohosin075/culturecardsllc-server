@@ -88,15 +88,17 @@ export type BuyLabelInput = {
   rateId: string
   /**
    * The mock provider keeps no state between quoting and buying, so it needs
-   * the shipment again to draw the label. EasyPost ignores these.
+   * the shipment again to draw the label. EasyPost and Shippo ignore these.
    */
   from: ShippingAddress
   to: ShippingAddress
   parcel: Parcel
 }
 
+export type ShippingProviderName = 'mock' | 'easypost' | 'shippo'
+
 export interface ShippingProvider {
-  readonly name: 'mock' | 'easypost'
+  readonly name: ShippingProviderName
   verifyAddress(address: ShippingAddress): Promise<AddressVerification>
   getRates(
     from: ShippingAddress,
@@ -113,5 +115,7 @@ export interface ShippingProvider {
   parseTrackingWebhook(
     rawBody: Buffer,
     headers: Record<string, string | string[] | undefined>,
+    /** The webhook URL's query string; Shippo authenticates with ?token=. */
+    query?: Record<string, unknown>,
   ): TrackingUpdate | null
 }

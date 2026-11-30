@@ -12,7 +12,7 @@ export type IJourneyUpdate = {
 }
 
 export type IOrderShipment = {
-  provider: 'mock' | 'easypost'
+  provider: 'mock' | 'easypost' | 'shippo'
   shipmentId: string
   rateId: string
   carrier: string

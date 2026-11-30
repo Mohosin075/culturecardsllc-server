@@ -481,11 +481,13 @@ const applyTrackingToOrder = async (
   }
 }
 
-const handleEasyPostWebhook = async (
+/** Tracking webhook from whichever carrier provider is switched on. */
+const handleTrackingWebhook = async (
   rawBody: Buffer,
   headers: Record<string, string | string[] | undefined>,
+  query?: Record<string, unknown>,
 ) => {
-  const update = getShippingProvider().parseTrackingWebhook(rawBody, headers)
+  const update = getShippingProvider().parseTrackingWebhook(rawBody, headers, query)
   if (!update) return
   await applyTrackingUpdate(update)
   // Trade labels (participant ↔ ARIES). Imported lazily: the trade module
@@ -551,6 +553,6 @@ export const ShippingServices = {
   buyLabelForOrder,
   voidLabelForOrder,
   applyTrackingUpdate,
-  handleEasyPostWebhook,
+  handleTrackingWebhook,
   simulateTrackingStep,
 }

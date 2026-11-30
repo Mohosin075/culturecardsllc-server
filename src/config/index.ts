@@ -63,10 +63,19 @@ export default {
     paymentSuccess: process.env.SUCCESS_URL,
   },
   shipping: {
-    /** 'mock' until the EasyPost key arrives; then 'easypost'. */
-    provider: (process.env.SHIPPING_PROVIDER || 'mock') as 'mock' | 'easypost',
+    /** 'mock' for testing; 'shippo' is the client's choice for launch. */
+    provider: (process.env.SHIPPING_PROVIDER || 'mock') as
+      | 'mock'
+      | 'easypost'
+      | 'shippo',
     easypostApiKey: process.env.EASYPOST_API_KEY,
     easypostWebhookSecret: process.env.EASYPOST_WEBHOOK_SECRET,
+    /** shippo_test_… while testing, shippo_live_… for real postage. */
+    shippoApiToken: process.env.SHIPPO_API_TOKEN,
+    /** Put in the webhook URL as ?token=… when creating it in Shippo. */
+    shippoWebhookToken: process.env.SHIPPO_WEBHOOK_TOKEN,
+    /** Only once Shippo support turns on HMAC signing for the account. */
+    shippoWebhookSecret: process.env.SHIPPO_WEBHOOK_SECRET,
     /**
      * Where trade items go for authentication, and the sender on the labels
      * that ship them back. Address from the client (2026-11-25); the name and
