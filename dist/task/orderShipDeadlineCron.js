@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.startOrderShipDeadlineCron = void 0;
+exports.startOrderShipDeadlineCron = exports.runOrderShipDeadlineCheck = void 0;
 const node_cron_1 = __importDefault(require("node-cron"));
 const order_model_1 = require("../app/modules/order/order.model");
 const product_model_1 = require("../app/modules/product/product.model");
@@ -21,30 +21,33 @@ const marketplaceCharge_1 = require("../app/modules/payment/marketplaceCharge");
  * still unshipped past its `shipByDate`, refunds the buyer, and tells both
  * sides what happened.
  */
-const startOrderShipDeadlineCron = () => {
-    node_cron_1.default.schedule('0 * * * *', async () => {
-        try {
-            const overdue = await order_model_1.Order.find({
-                deliveryStatus: 'pending',
-                paymentStatus: 'paid',
-                shipByDate: { $ne: null, $lte: new Date() },
-            }).populate('productId');
-            if (overdue.length === 0)
-                return;
-            console.log(`[OrderShipDeadlineCron] Cancelling ${overdue.length} unshipped order(s).`);
-            for (const order of overdue) {
-                try {
-                    await cancelAndRefund(order);
-                }
-                catch (error) {
-                    console.error(`[OrderShipDeadlineCron] Failed on order ${order._id}:`, error);
-                }
+/** One pass over overdue orders. Exported so it can be run on demand. */
+const runOrderShipDeadlineCheck = async () => {
+    try {
+        const overdue = await order_model_1.Order.find({
+            deliveryStatus: 'pending',
+            paymentStatus: 'paid',
+            shipByDate: { $ne: null, $lte: new Date() },
+        }).populate('productId');
+        if (overdue.length === 0)
+            return;
+        console.log(`[OrderShipDeadlineCron] Cancelling ${overdue.length} unshipped order(s).`);
+        for (const order of overdue) {
+            try {
+                await cancelAndRefund(order);
+            }
+            catch (error) {
+                console.error(`[OrderShipDeadlineCron] Failed on order ${order._id}:`, error);
             }
         }
-        catch (error) {
-            console.error('[OrderShipDeadlineCron] Run failed:', error);
-        }
-    });
+    }
+    catch (error) {
+        console.error('[OrderShipDeadlineCron] Run failed:', error);
+    }
+};
+exports.runOrderShipDeadlineCheck = runOrderShipDeadlineCheck;
+const startOrderShipDeadlineCron = () => {
+    node_cron_1.default.schedule('0 * * * *', exports.runOrderShipDeadlineCheck);
     console.log('⏰ Order ship-deadline cron scheduled (hourly)');
 };
 exports.startOrderShipDeadlineCron = startOrderShipDeadlineCron;

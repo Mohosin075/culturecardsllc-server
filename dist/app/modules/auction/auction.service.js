@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AuctionServices = void 0;
 const crypto_1 = __importDefault(require("crypto"));
+const orderAddress_1 = require("../order/orderAddress");
 const http_status_codes_1 = require("http-status-codes");
 const ApiError_1 = __importDefault(require("../../../errors/ApiError"));
 const auction_model_1 = require("./auction.model");
@@ -17,6 +18,7 @@ const product_model_1 = require("../product/product.model");
 const user_model_1 = require("../user/user.model");
 const server_1 = require("../../../server");
 const order_model_1 = require("../order/order.model");
+const order_service_1 = require("../order/order.service");
 const shippingHelper_1 = require("../../../helpers/shippingHelper");
 const seller_service_1 = require("../seller/seller.service");
 const marketplaceCharge_1 = require("../payment/marketplaceCharge");
@@ -28,6 +30,7 @@ const notification_interface_1 = require("../notification/notification.interface
 const payment_model_1 = require("../payment/payment.model");
 const partner_service_1 = require("../partner/partner.service");
 const category_model_1 = require("../category/category.model");
+const tip_model_1 = require("../tip/tip.model");
 const generateAgoraToken = async (channelName, uid = 0, role = 'subscriber', requestingUserId) => {
     const appId = config_1.default.agora.app_id;
     const appCertificate = config_1.default.agora.app_certificate;
@@ -187,6 +190,9 @@ const getStreamInventory = async (streamId) => {
     }
     return stream.inventoryIds || [];
 };
+const checkoutReturnBase = () => `${(process.env.SERVER_URL || 'http://localhost:5000').replace(/\/$/, '')}/api/v1/auctions/checkout`;
+/** Upper limit for a single bid, to stop typos like an extra zero or three. */
+const MAX_BID = 1000000;
 const quickStartAuctionItem = async (payload, sellerId) => {
     const { streamId, productId, startingBid, timerDuration, bidIncrement } = payload;
     if (!mongoose_1.Types.ObjectId.isValid(streamId) || !mongoose_1.Types.ObjectId.isValid(productId)) {
@@ -211,19 +217,30 @@ const quickStartAuctionItem = async (payload, sellerId) => {
             ? 'This item is reserved in a pending trade or checkout.'
             : 'This item is sold out or unavailable.');
     }
+    // A sale needs somewhere to send the money. Without a Stripe account that
+    // can take payments, the auction would run, someone would win, and then no
+    // checkout could be created. Refuse up front with a reason the host can fix.
+    const isTestEnv = process.env.TEST_MODE === 'true' && config_1.default.node_env !== 'production';
+    if (!isTestEnv) {
+        const payable = await marketplaceCharge_1.MarketplaceCharge.findPayableConnectedAccount(sellerId);
+        if (!payable) {
+            throw new ApiError_1.default(http_status_codes_1.StatusCodes.CONFLICT, 'Finish setting up payouts before you auction: your Stripe account must be able to accept payments, or the winner cannot pay. Open Profile, then Seller status, to complete it.');
+        }
+    }
     // One running auction per item at a time
     const running = await auction_model_1.AuctionItem.exists({ productId: product._id, status: 'active' });
     if (running) {
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.CONFLICT, 'This item is already being auctioned.');
     }
-    // Create auction item via createAuctionItem helper
-    // bidIncrement is always forced to 1 (Fixed $1 Bid Increment Policy — never allow client override)
+    // The host chooses the bid step (e.g. $1, $5, $0.50); $1 if not given.
+    const step = Math.round(Number(bidIncrement) * 100) / 100;
+    const increment = Number.isFinite(step) && step >= 0.01 ? Math.min(step, MAX_BID) : 1;
     const auctionItem = await createAuctionItem({
         streamId: new mongoose_1.Types.ObjectId(streamId),
         productId: new mongoose_1.Types.ObjectId(productId),
         startingBid: startingBid !== null && startingBid !== void 0 ? startingBid : (product.startingBid || product.buyNowPrice || product.estValue || 0),
         timerDuration: timerDuration || 60,
-        bidIncrement: 1,
+        bidIncrement: increment,
     });
     return auctionItem;
 };
@@ -309,31 +326,31 @@ const placeBidSecure = async (auctionItemId, bidderId, bidAmount) => {
             throw new ApiError_1.default(http_status_codes_1.StatusCodes.FORBIDDEN, 'Cannot place bid due to block restrictions.');
         }
     }
-    // Fixed $1 Bid Increment Enforcement:
-    // If no bids placed yet (!currentState.highestBidderId):
-    //   First bid equals startingBid (if currentBid > 0) or passed bidAmount or 1.
-    // Once a highest bidder exists (currentState.highestBidderId):
-    //   Target bid MUST be exactly currentBid + 1.
-    let targetBidAmount;
-    if (!currentState.highestBidderId) {
-        targetBidAmount = bidAmount || currentState.currentBid || 1;
-        if (bidAmount && currentState.currentBid > 0 && bidAmount < currentState.currentBid) {
-            throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, `Bid amount cannot be lower than starting bid of $${currentState.currentBid}.`);
-        }
+    // Bid rules. The auction's own increment applies (default $1):
+    //   first bid  → at least the starting bid;
+    //   later bids → at least current bid + increment. Higher jumps are fine.
+    // No amount sent means "the next bid" (quick bid / swipe).
+    const increment = currentState.bidIncrement > 0 ? currentState.bidIncrement : 1;
+    const isFirstBid = !currentState.highestBidderId;
+    const minimumBid = isFirstBid
+        ? Math.max(currentState.currentBid || 0, 1)
+        : currentState.currentBid + increment;
+    const targetBidAmount = bidAmount === undefined || bidAmount === null ? minimumBid : Math.round(Number(bidAmount) * 100) / 100;
+    if (!Number.isFinite(targetBidAmount) || targetBidAmount <= 0 || targetBidAmount > MAX_BID) {
+        throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, 'Enter a valid bid amount.');
     }
-    else {
-        targetBidAmount = currentState.currentBid + 1;
-        if (bidAmount && bidAmount !== targetBidAmount) {
-            throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, `Fixed $1 bid increment required. Expected bid is $${targetBidAmount}.`);
-        }
+    if (targetBidAmount < minimumBid) {
+        throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, `Bid must be at least $${minimumBid}.`);
     }
-    // 1. Atomically find and update ONLY if the target bid is higher than or equal to required initial bid / higher than current bid
+    // 1. Atomic: only applies if, at write time, this bid still clears the
+    //    rules above. Two buyers bidding at once can't both win, and a slower
+    //    lower bid can't overwrite a higher one.
     const updatedAuction = await auction_model_1.AuctionItem.findOneAndUpdate({
         _id: new mongoose_1.Types.ObjectId(auctionItemId),
         status: 'active',
         $or: [
-            { currentBid: { $lt: targetBidAmount } },
-            { highestBidderId: null },
+            { highestBidderId: null, currentBid: { $lte: targetBidAmount } },
+            { highestBidderId: { $ne: null }, currentBid: { $lte: targetBidAmount - increment } },
         ],
     }, {
         $set: {
@@ -406,12 +423,56 @@ const updateLiveStreamStatus = async (streamId, userId, userRole, status) => {
         if (io) {
             io.to(`stream:${streamId}`).emit('stream-ended', { streamId, status: 'ended' });
         }
+        // The show is over: settle any auction still open in it.
+        closeOpenAuctions({ streamId }).catch(err => console.error('Failed to close open auctions for ended stream:', err));
     }
     return stream;
 };
+/**
+ * Closes auctions the host's app never closed. The app normally completes an
+ * auction when its timer ends, but if the host ends the show early, loses
+ * connection or backgrounds the app, the auction would stay "active" forever:
+ * the winner is never charged or sent a payment link, and the item can't be
+ * auctioned again. Pass a streamId to close everything open in that show
+ * (it just ended); with no streamId, closes auctions whose timer ran out more
+ * than `graceMs` ago.
+ */
+const STALE_AUCTION_MS = 30 * 60 * 1000;
+const closeOpenAuctions = async (opts = {}) => {
+    var _a;
+    const filter = { status: 'active' };
+    if (opts.streamId) {
+        filter.streamId = new mongoose_1.Types.ObjectId(opts.streamId);
+    }
+    else {
+        // Long-forgotten auctions are not charged now: nobody expects a charge
+        // for a show that ended long ago. They are marked failed instead.
+        const staleBefore = new Date(Date.now() - STALE_AUCTION_MS);
+        const stale = await auction_model_1.AuctionItem.updateMany({ status: 'active', endsAt: { $ne: null, $lt: staleBefore } }, { $set: { status: 'failed' } });
+        if (stale.modifiedCount) {
+            console.log(`[AuctionClose] Marked ${stale.modifiedCount} long-expired auction(s) failed without charging`);
+        }
+        filter.endsAt = {
+            $gte: staleBefore,
+            $lt: new Date(Date.now() - ((_a = opts.graceMs) !== null && _a !== void 0 ? _a : 5000)),
+        };
+    }
+    const open = await auction_model_1.AuctionItem.find(filter).select('_id').lean();
+    for (const a of open) {
+        try {
+            await completeAuction(a._id.toString(), 'admin');
+            console.log(`[AuctionClose] Closed auction ${a._id}`);
+        }
+        catch (err) {
+            // No bids / reserve not met mark it failed inside completeAuction;
+            // anything else is logged and retried on the next pass.
+            console.log(`[AuctionClose] ${a._id}: ${err === null || err === void 0 ? void 0 : err.message}`);
+        }
+    }
+};
 // ── Complete auction + trigger winner Stripe checkout ────────────────────────────
 const completeAuction = async (auctionItemId, requestingUserId) => {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d;
     if (!mongoose_1.Types.ObjectId.isValid(auctionItemId)) {
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, 'Invalid Auction Item ID');
     }
@@ -463,6 +524,7 @@ const completeAuction = async (auctionItemId, requestingUserId) => {
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.NOT_FOUND, 'Winner profile not found');
     }
     let isAutoPaid = false;
+    let autoPayFeeCents = 0;
     let paymentIntentId;
     // 1. Try automatic off-session charge if the winner has saved card details.
     //
@@ -488,6 +550,7 @@ const completeAuction = async (auctionItemId, requestingUserId) => {
             if (charge) {
                 isAutoPaid = true;
                 paymentIntentId = charge.paymentIntentId;
+                autoPayFeeCents = charge.applicationFeeAmount || 0;
                 console.log(`[AUTO-PAY] Direct charge succeeded for Auction:${auctionItemId} on ${charge.stripeAccountId} (platform fee ${charge.applicationFeeAmount}¢)`);
             }
         }
@@ -505,13 +568,7 @@ const completeAuction = async (auctionItemId, requestingUserId) => {
     }
     // 2. If charged successfully, create the paid Order immediately
     if (isAutoPaid) {
-        const shippingAddress = {
-            street: ((_b = winner.address) === null || _b === void 0 ? void 0 : _b.presentAddress) || '123 Collectors St',
-            city: ((_c = winner.address) === null || _c === void 0 ? void 0 : _c.city) || 'Collector City',
-            state: 'AP',
-            postalCode: ((_d = winner.address) === null || _d === void 0 ? void 0 : _d.postalCode) || '10001',
-            country: ((_e = winner.address) === null || _e === void 0 ? void 0 : _e.country) || 'US',
-        };
+        const shippingAddress = (0, orderAddress_1.savedDeliveryAddress)(winner);
         const orderPayload = {
             buyerId: auctionItem.highestBidderId,
             sellerId: stream === null || stream === void 0 ? void 0 : stream.sellerId,
@@ -531,10 +588,12 @@ const completeAuction = async (auctionItemId, requestingUserId) => {
                 processingFee: 0,
                 charityContribution: 0,
                 totalPaid: auctionItem.currentBid,
+                platformFee: autoPayFeeCents / 100,
             },
         };
         await (0, shippingHelper_1.initializeOrderShipping)(orderPayload, product);
         const [order] = await order_model_1.Order.create([orderPayload]);
+        (0, order_service_1.notifySellerOfNewOrder)(order, product.title, (_b = product.images) === null || _b === void 0 ? void 0 : _b[0]).catch(err => console.error('Auto-pay seller notify failed:', err));
         // Record partner commission (50/50 split)
         partner_service_1.PartnerService.recordCommissionForOrder({
             buyerId: auctionItem.highestBidderId.toString(),
@@ -620,8 +679,9 @@ const completeAuction = async (auctionItemId, requestingUserId) => {
                     },
                 ],
                 mode: 'payment',
-                success_url: `${config_1.default.clientUrl}?auction_won=true&auctionItemId=${auctionItemId}`,
-                cancel_url: `${config_1.default.clientUrl}/auction/cancel`,
+                // Stripe only takes http(s); these pages send the buyer back into the app.
+                success_url: `${checkoutReturnBase()}/return?session_id={CHECKOUT_SESSION_ID}`,
+                cancel_url: `${checkoutReturnBase()}/cancel`,
                 customer_email: winner.email,
                 payment_intent_data: {
                     application_fee_amount: marketplaceCharge_1.MarketplaceCharge.calculateSaleFee(auctionItem.currentBid, fees),
@@ -643,7 +703,7 @@ const completeAuction = async (auctionItemId, requestingUserId) => {
     const newStatus = newStock > 0 ? 'active' : 'pending';
     await product_model_1.Product.findByIdAndUpdate(product._id, { status: newStatus, stock: newStock });
     // Create Payment record for tracking & webhook safety
-    await payment_model_1.Payment.create({
+    const paymentRecord = await payment_model_1.Payment.create({
         userId: auctionItem.highestBidderId,
         userEmail: winner.email,
         amount: auctionItem.currentBid,
@@ -654,7 +714,7 @@ const completeAuction = async (auctionItemId, requestingUserId) => {
         metadata: {
             purchaseType: 'auction_win',
             productId: product._id.toString(),
-            sellerId: ((_f = stream === null || stream === void 0 ? void 0 : stream.sellerId) === null || _f === void 0 ? void 0 : _f.toString()) || '',
+            sellerId: ((_c = stream === null || stream === void 0 ? void 0 : stream.sellerId) === null || _c === void 0 ? void 0 : _c.toString()) || '',
             winnerId: auctionItem.highestBidderId.toString(),
             auctionItemId: auctionItemId,
             checkoutSessionId: stripeSession.id,
@@ -668,6 +728,8 @@ const completeAuction = async (auctionItemId, requestingUserId) => {
             productTitle: product.title,
             winningBid: auctionItem.currentBid,
             checkoutUrl: stripeSession.url,
+            // Lets the app pay in-app (PaymentSheet) instead of opening the link.
+            paymentId: paymentRecord._id.toString(),
             message: `🏆 You won the auction for ${product.title}! Please complete your payment.`,
         });
     }
@@ -680,7 +742,7 @@ const completeAuction = async (auctionItemId, requestingUserId) => {
         channel: notification_interface_1.NotificationChannel.PUSH,
         priority: notification_interface_1.NotificationPriority.HIGH,
         metadata: {
-            sellerId: ((_g = stream === null || stream === void 0 ? void 0 : stream.sellerId) === null || _g === void 0 ? void 0 : _g.toString()) || '',
+            sellerId: ((_d = stream === null || stream === void 0 ? void 0 : stream.sellerId) === null || _d === void 0 ? void 0 : _d.toString()) || '',
             auctionItemId,
             bidAmount: auctionItem.currentBid.toString(),
         },
@@ -1190,7 +1252,64 @@ const getStreamSummary = async (streamId, sellerId) => {
         labels,
     };
 };
+/**
+ * Admin view of one show: what the host had ready, what was auctioned and
+ * to whom, which giveaways and spin prizes went out, and the tips received.
+ */
+const getStreamAdminOverview = async (streamId) => {
+    var _a;
+    if (!mongoose_1.Types.ObjectId.isValid(streamId)) {
+        throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, 'Invalid Stream ID');
+    }
+    const stream = await auction_model_1.LiveStream.findById(streamId)
+        .populate('sellerId', 'name fullName email')
+        .populate('inventoryIds', 'title images price stock status isGiveaway')
+        .lean();
+    if (!stream) {
+        throw new ApiError_1.default(http_status_codes_1.StatusCodes.NOT_FOUND, 'Live stream not found');
+    }
+    const [sales, auctionItems, tips] = await Promise.all([
+        getStreamSales(streamId),
+        auction_model_1.AuctionItem.find({ streamId })
+            .populate('productId', 'title images isGiveaway')
+            .populate('highestBidderId', 'name fullName')
+            .sort({ createdAt: 1 })
+            .lean(),
+        tip_model_1.Tip.find({ streamId, status: 'succeeded' }).sort({ createdAt: -1 }).lean(),
+    ]);
+    const giveaways = sales.orders.filter(o => o.isGiveaway);
+    const spinPrizes = sales.orders.filter(o => o.spinWheelPrize);
+    const tipTotal = tips.reduce((sum, t) => sum + (t.amount || 0), 0);
+    return {
+        stream: {
+            id: stream._id,
+            title: stream.title,
+            status: stream.status,
+            host: stream.sellerId,
+            startedAt: stream.startedAt || null,
+            endedAt: stream.endedAt || null,
+            viewersCount: (_a = stream.viewersCount) !== null && _a !== void 0 ? _a : 0,
+        },
+        metrics: {
+            inventoryCount: (stream.inventoryIds || []).length,
+            auctionItems: auctionItems.length,
+            orders: sales.totalOrders,
+            revenue: sales.totalRevenue,
+            giveaways: giveaways.length,
+            spinPrizes: spinPrizes.length,
+            tips: tips.length,
+            tipTotal: Number(tipTotal.toFixed(2)),
+        },
+        inventory: stream.inventoryIds || [],
+        auctionItems,
+        giveaways,
+        spinPrizes,
+        tips,
+    };
+};
 exports.AuctionServices = {
+    getStreamAdminOverview,
+    closeOpenAuctions,
     generateAgoraToken,
     createLiveStream,
     startScheduledStream,

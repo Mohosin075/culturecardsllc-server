@@ -122,8 +122,15 @@ const createUser = async (payload) => {
     };
 };
 const customLogin = async (payload) => {
+    var _a;
     const { email, phone } = payload;
-    const query = email ? { email: email.toLowerCase().trim() } : { phone: phone };
+    // "email" carries whatever the user typed in "Email or username".
+    const identifier = email === null || email === void 0 ? void 0 : email.toLowerCase().trim();
+    const query = identifier
+        ? identifier.includes('@')
+            ? { email: identifier }
+            : { username: identifier }
+        : { phone: phone };
     const isUserExist = await user_model_1.User.findOne({
         ...query,
         status: { $in: [user_1.USER_STATUS.ACTIVE, user_1.USER_STATUS.INACTIVE] },
@@ -131,12 +138,13 @@ const customLogin = async (payload) => {
         .select('+password +authentication')
         .lean();
     if (!isUserExist) {
-        throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, `No account found with this ${email ? 'email' : 'phone'}`);
+        throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, `No account found with this ${identifier ? (identifier.includes('@') ? 'email' : 'username') : 'phone'}`);
     }
     if (!isUserExist.password) {
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, 'It seems you have signed up using social login. Please use social login to access your account.');
     }
-    const result = await common_1.AuthCommonServices.handleLoginLogic(payload, isUserExist);
+    // Downstream (OTP for unverified accounts) needs the real email address.
+    const result = await common_1.AuthCommonServices.handleLoginLogic({ ...payload, email: (_a = isUserExist.email) !== null && _a !== void 0 ? _a : payload.email }, isUserExist);
     return result;
 };
 const adminLogin = async (payload) => {
@@ -265,7 +273,15 @@ const verifyAccount = async (onetimeCode, email, phone) => {
     }
     //either newly created user or existing user
     if (!isUserExist.verified) {
-        await user_model_1.User.findByIdAndUpdate(isUserExist._id, { $set: { verified: true } }, { new: true });
+        // Spend the code: left in place, the same sign-up code could be sent
+        // again and would then be treated as a password-reset request.
+        await user_model_1.User.findByIdAndUpdate(isUserExist._id, {
+            $set: {
+                verified: true,
+                'authentication.oneTimeCode': '',
+                'authentication.expiresAt': null,
+            },
+        }, { new: true });
         const tokens = auth_helper_1.AuthHelper.createToken(isUserExist._id, isUserExist.activeRole, isUserExist.name, isUserExist.email);
         return (0, common_1.authResponse)(http_status_codes_1.StatusCodes.OK, `Welcome ${isUserExist.name} to our platform.`, isUserExist.activeRole, tokens.accessToken, tokens.refreshToken, undefined, isUserExist._id.toString());
     }

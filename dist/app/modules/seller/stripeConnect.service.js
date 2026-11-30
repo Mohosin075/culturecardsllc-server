@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.StripeConnectService = exports.getAccountEarnings = exports.createLoginLink = exports.createOnboardingLink = exports.retrieveAccount = exports.createConnectedAccount = exports.mapAccountToState = void 0;
+exports.StripeConnectService = exports.getAccountEarnings = exports.createLoginLink = exports.createOnboardingLink = exports.retrieveAccountIfExists = exports.isUnknownAccountError = exports.retrieveAccount = exports.createConnectedAccount = exports.mapAccountToState = void 0;
 const stripe_1 = __importDefault(require("stripe"));
 const http_status_codes_1 = require("http-status-codes");
 const stripe_2 = __importDefault(require("../../../config/stripe"));
@@ -84,23 +84,51 @@ const mapAccountToState = (account) => {
 exports.mapAccountToState = mapAccountToState;
 const createConnectedAccount = async (params) => {
     requireStripe();
-    return callStripe('account create', () => stripe_2.default.accounts.create({
-        type: 'express',
-        country: config_1.default.seller.connectCountry,
-        email: params.email,
-        capabilities: {
-            card_payments: { requested: true },
-            transfers: { requested: true },
+    // Stripe no longer lets new Connect platforms create accounts through
+    // POST /v1/accounts, so creation goes through Accounts v2. Everything else
+    // (retrieve, account links, login links, direct charges, account.updated
+    // events) keeps using v1, which Stripe supports for v2-created accounts.
+    //
+    // Responsibilities match the client's spec: Stripe's processing fee comes
+    // out of the seller's proceeds, and Stripe (not ARIES) carries the risk of
+    // negative balances. Stripe refuses platform-held losses on this platform.
+    const created = await callStripe('account create', () => stripe_2.default.rawRequest('POST', '/v2/core/accounts', {
+        contact_email: params.email,
+        identity: { country: config_1.default.seller.connectCountry },
+        dashboard: 'express',
+        defaults: {
+            responsibilities: {
+                fees_collector: 'stripe',
+                losses_collector: 'stripe',
+            },
         },
-        business_profile: {
-            // Collectibles / trading cards. 5945 = "Hobby, Toy and Game Shops".
-            mcc: config_1.default.seller.connectMcc,
+        configuration: {
+            merchant: {
+                // Collectibles / trading cards. 5945 = "Hobby, Toy and Game Shops".
+                mcc: config_1.default.seller.connectMcc,
+                capabilities: { card_payments: { requested: true } },
+            },
+            recipient: {
+                capabilities: {
+                    stripe_balance: { stripe_transfers: { requested: true } },
+                },
+            },
         },
         metadata: {
             areisUserId: params.userId,
             platform: 'ARIES',
         },
-    }, { idempotencyKey: `seller-connect-${params.userId}` }));
+    }, {
+        apiVersion: config_1.default.seller.accountsV2ApiVersion,
+        idempotencyKey: `seller-connect-v2-${params.userId}`,
+    }));
+    const accountId = created === null || created === void 0 ? void 0 : created.id;
+    if (!accountId) {
+        logger_1.errorLogger.error('[SellerConnect] v2 account create returned no id');
+        throw new ApiError_1.default(http_status_codes_1.StatusCodes.SERVICE_UNAVAILABLE, ONBOARDING_UNAVAILABLE);
+    }
+    // Callers work with the v1 shape (details_submitted, requirements, ...).
+    return (0, exports.retrieveAccount)(accountId);
 };
 exports.createConnectedAccount = createConnectedAccount;
 const retrieveAccount = async (accountId) => {
@@ -108,6 +136,26 @@ const retrieveAccount = async (accountId) => {
     return callStripe('account retrieve', () => stripe_2.default.accounts.retrieve(accountId));
 };
 exports.retrieveAccount = retrieveAccount;
+/**
+ * Stripe's answer for an account this key cannot see: one opened in test mode
+ * (or on another platform) before the server moved to its live keys.
+ */
+const isUnknownAccountError = (error) => error instanceof stripe_1.default.errors.StripeError &&
+    (error.code === 'account_invalid' || error.code === 'resource_missing');
+exports.isUnknownAccountError = isUnknownAccountError;
+/** Like retrieveAccount, but null when the account does not exist for this key. */
+const retrieveAccountIfExists = async (accountId) => {
+    requireStripe();
+    try {
+        return await stripe_2.default.accounts.retrieve(accountId);
+    }
+    catch (error) {
+        if ((0, exports.isUnknownAccountError)(error))
+            return null;
+        return callStripe('account retrieve', () => Promise.reject(error));
+    }
+};
+exports.retrieveAccountIfExists = retrieveAccountIfExists;
 /**
  * A one-time URL into Stripe's hosted onboarding. Links expire within minutes,
  * so a fresh one is minted every time the seller taps "continue".
@@ -170,6 +218,7 @@ exports.StripeConnectService = {
     mapAccountToState: exports.mapAccountToState,
     createConnectedAccount: exports.createConnectedAccount,
     retrieveAccount: exports.retrieveAccount,
+    retrieveAccountIfExists: exports.retrieveAccountIfExists,
     createOnboardingLink: exports.createOnboardingLink,
     createLoginLink: exports.createLoginLink,
 };

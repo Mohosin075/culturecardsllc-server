@@ -19,6 +19,6 @@ router.patch('/:id', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_R
 router.delete('/inventory/clear-all', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), product_controller_1.ProductControllers.clearAllProducts);
 router.delete('/:id', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_ROLES.BUYER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), product_controller_1.ProductControllers.deleteProduct);
 router.post('/:id/boost', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_ROLES.BUYER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), product_controller_1.ProductControllers.boostProduct);
-router.patch('/:id/share', product_controller_1.ProductControllers.incrementShareCount);
+router.patch('/:id/share', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_ROLES.BUYER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), product_controller_1.ProductControllers.incrementShareCount);
 exports.ProductRoutes = router;
 exports.default = exports.ProductRoutes;

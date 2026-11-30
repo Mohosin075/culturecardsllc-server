@@ -10,6 +10,7 @@ const product_model_1 = require("../app/modules/product/product.model");
 const chat_model_1 = require("../app/modules/chat/chat.model");
 const message_model_1 = require("../app/modules/message/message.model");
 const server_1 = require("../server");
+const tradeFulfillment_service_1 = require("../app/modules/trade/tradeFulfillment.service");
 /**
  * Trade Expiry Cron Job
  * Runs every hour. Finds all pending trade offers past their expiresAt
@@ -35,7 +36,12 @@ const startTradeExpiryCron = () => {
                     await offer.save();
                     // Restore product statuses if they were somehow locked
                     await product_model_1.Product.updateMany({
-                        _id: { $in: [offer.senderProductId, offer.receiverProductId] },
+                        _id: {
+                            $in: [
+                                ...(offer.senderProductIds || []),
+                                ...(offer.receiverProductIds || []),
+                            ],
+                        },
                         status: 'pending', // only restore if still pending (not sold/completed)
                     }, { status: 'active' });
                     // Chat notification
@@ -74,6 +80,12 @@ const startTradeExpiryCron = () => {
         catch (err) {
             console.error('[TradeExpiryCron] Error during expiry check:', err);
         }
+    });
+    // Accepted trades: payment window and ship-by deadline (client #4 and the
+    // 2026-11-25 follow-up). Every 15 minutes.
+    node_cron_1.default.schedule('*/15 * * * *', async () => {
+        await tradeFulfillment_service_1.TradeFulfillment.enforcePaymentDeadlines().catch(err => console.error('[TradeDeadlines] payment check failed:', err));
+        await tradeFulfillment_service_1.TradeFulfillment.enforceShipDeadlines().catch(err => console.error('[TradeDeadlines] ship-by check failed:', err));
     });
     console.log('[TradeExpiryCron] Trade expiry cron job scheduled (every hour).');
 };

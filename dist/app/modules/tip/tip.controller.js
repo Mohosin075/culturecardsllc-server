@@ -49,7 +49,17 @@ const getMySellerTips = (0, catchAsync_1.default)(async (req, res) => {
         data: result,
     });
 });
+const getAllTipsForAdmin = (0, catchAsync_1.default)(async (req, res) => {
+    const result = await tip_service_1.TipServices.getAllTipsForAdmin(req.query);
+    (0, sendResponse_1.default)(res, {
+        statusCode: http_status_codes_1.StatusCodes.OK,
+        success: true,
+        message: 'All tips retrieved successfully.',
+        data: result,
+    });
+});
 exports.TipController = {
+    getAllTipsForAdmin,
     createTipIntent,
     confirmTip,
     getStreamTips,

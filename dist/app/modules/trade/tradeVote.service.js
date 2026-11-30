@@ -8,6 +8,7 @@ const http_status_codes_1 = require("http-status-codes");
 const ApiError_1 = __importDefault(require("../../../errors/ApiError"));
 const mongoose_1 = require("mongoose");
 const tradeVote_model_1 = require("./tradeVote.model");
+const product_model_1 = require("../product/product.model");
 const trade_model_1 = require("./trade.model");
 /**
  * Format relative time (e.g. "Completed 2h ago")
@@ -205,21 +206,35 @@ const createTradeVoteFromCompletedTrade = async (tradeOfferOrId) => {
                 ? `$${receiverProd.price}`
                 : '$0';
         const category = senderProd.categoryName || receiverProd.categoryName || 'Trading Cards';
+        // Multi-item trades: the card shows the first item, "+N more", and the
+        // side's total value.
+        const sideSummary = async (ids, fallbackValue) => {
+            const list = ids || [];
+            if (list.length <= 1)
+                return { suffix: '', value: fallbackValue };
+            const products = await product_model_1.Product.find({ _id: { $in: list } })
+                .select('estValue price')
+                .lean();
+            const total = products.reduce((sum, p) => sum + Number(p.estValue || p.price || 0), 0);
+            return { suffix: ` +${list.length - 1} more`, value: `$${total}` };
+        };
+        const sideA = await sideSummary(rawTrade.senderProductIds, itemAValue);
+        const sideB = await sideSummary(rawTrade.receiverProductIds, itemBValue);
         const traderAId = (senderUser === null || senderUser === void 0 ? void 0 : senderUser._id) || rawTrade.senderId;
         const traderBId = (receiverUser === null || receiverUser === void 0 ? void 0 : receiverUser._id) || rawTrade.receiverId;
         const tradeVote = await tradeVote_model_1.TradeVote.create({
             tradeId: rawTrade._id,
             category,
             itemA: {
-                name: senderProd.title || 'Product A',
-                value: itemAValue,
+                name: `${senderProd.title || 'Product A'}${sideA.suffix}`,
+                value: sideA.value,
                 image: itemAImage,
                 traderId: traderAId,
                 traderName: (senderUser === null || senderUser === void 0 ? void 0 : senderUser.name) || (senderUser === null || senderUser === void 0 ? void 0 : senderUser.fullName) || 'Trader A',
             },
             itemB: {
-                name: receiverProd.title || 'Product B',
-                value: itemBValue,
+                name: `${receiverProd.title || 'Product B'}${sideB.suffix}`,
+                value: sideB.value,
                 image: itemBImage,
                 traderId: traderBId,
                 traderName: (receiverUser === null || receiverUser === void 0 ? void 0 : receiverUser.name) || (receiverUser === null || receiverUser === void 0 ? void 0 : receiverUser.fullName) || 'Trader B',

@@ -6,6 +6,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.AuctionControllers = void 0;
 const http_status_codes_1 = require("http-status-codes");
 const auction_service_1 = require("./auction.service");
+const auctionPayment_service_1 = require("./auctionPayment.service");
+const auctionWinIntent_service_1 = require("./auctionWinIntent.service");
+const appBounce_1 = require("../../../helpers/appBounce");
 const catchAsync_1 = __importDefault(require("../../../shared/catchAsync"));
 const sendResponse_1 = __importDefault(require("../../../shared/sendResponse"));
 const ApiError_1 = __importDefault(require("../../../errors/ApiError"));
@@ -272,6 +275,15 @@ const getStreamSummary = (0, catchAsync_1.default)(async (req, res) => {
         data: result,
     });
 });
+const getStreamAdminOverview = (0, catchAsync_1.default)(async (req, res) => {
+    const result = await auction_service_1.AuctionServices.getStreamAdminOverview(req.params.streamId);
+    (0, sendResponse_1.default)(res, {
+        statusCode: http_status_codes_1.StatusCodes.OK,
+        success: true,
+        message: 'Live stream overview retrieved successfully.',
+        data: result,
+    });
+});
 const getCompletedShowsForShipping = (0, catchAsync_1.default)(async (req, res) => {
     const user = req.user;
     const data = await auction_service_1.AuctionServices.getCompletedShowsForShipping(user.userId);
@@ -280,9 +292,65 @@ const getCompletedShowsForShipping = (0, catchAsync_1.default)(async (req, res) 
 const getShowShipments = (0, catchAsync_1.default)(async (req, res) => {
     const user = req.user;
     const data = await auction_service_1.AuctionServices.getShowShipments(req.params.streamId, user.userId);
-    (0, sendResponse_1.default)(res, { statusCode: http_status_codes_1.StatusCodes.OK, success: true, message: 'Show shipments retrieved.', data });
+    // Winners who still have to pay; their items ship once they do.
+    const awaitingPayment = await auctionPayment_service_1.AuctionPaymentServices.getShowUnpaidWins(req.params.streamId, user.userId);
+    (0, sendResponse_1.default)(res, {
+        statusCode: http_status_codes_1.StatusCodes.OK,
+        success: true,
+        message: 'Show shipments retrieved.',
+        data: { ...data, awaitingPayment },
+    });
+});
+// Stripe Checkout lands here after an auction win is paid (or abandoned).
+// Settle the order if we can, then open My purchases in the app.
+const checkoutReturn = (0, catchAsync_1.default)(async (req, res) => {
+    const sessionId = String(req.query.session_id || '');
+    if (sessionId.startsWith('cs_')) {
+        await auctionPayment_service_1.AuctionPaymentServices.settleCheckout(sessionId).catch(err => console.error('[CheckoutReturn] settle failed:', err === null || err === void 0 ? void 0 : err.message));
+    }
+    (0, appBounce_1.renderAppBounce)(res, {
+        heading: 'Payment received',
+        body: 'Thank you! Taking you back to ARIES to see your order.',
+        deepLink: 'culturecards://purchases?paid=1',
+        button: 'Open ARIES',
+    });
+});
+const checkoutCancel = (0, catchAsync_1.default)(async (_req, res) => {
+    (0, appBounce_1.renderAppBounce)(res, {
+        heading: 'Payment not completed',
+        body: 'No money was taken. You can pay from My purchases before the link expires.',
+        deepLink: 'culturecards://purchases',
+        button: 'Back to ARIES',
+    });
+});
+const createWinIntent = (0, catchAsync_1.default)(async (req, res) => {
+    var _a;
+    const user = req.user;
+    const data = await auctionWinIntent_service_1.AuctionWinIntentServices.createWinIntent(user.userId, String(req.params.paymentId), (_a = req.body) === null || _a === void 0 ? void 0 : _a.shippingAddress);
+    (0, sendResponse_1.default)(res, { statusCode: http_status_codes_1.StatusCodes.OK, success: true, message: 'Payment ready.', data });
+});
+const confirmWinIntent = (0, catchAsync_1.default)(async (req, res) => {
+    const user = req.user;
+    const data = await auctionWinIntent_service_1.AuctionWinIntentServices.confirmWinIntent(user.userId, String(req.params.paymentId));
+    (0, sendResponse_1.default)(res, {
+        statusCode: http_status_codes_1.StatusCodes.OK,
+        success: true,
+        message: data.status === 'paid' ? 'Payment confirmed. Your order is placed.' : 'Payment is still processing.',
+        data,
+    });
+});
+// Auction wins the signed-in buyer still has to pay for.
+const getMyUnpaidWins = (0, catchAsync_1.default)(async (req, res) => {
+    const user = req.user;
+    const data = await auctionPayment_service_1.AuctionPaymentServices.getMyUnpaidWins(user.userId);
+    (0, sendResponse_1.default)(res, { statusCode: http_status_codes_1.StatusCodes.OK, success: true, message: 'Unpaid auction wins retrieved.', data });
 });
 exports.AuctionControllers = {
+    checkoutReturn,
+    checkoutCancel,
+    getMyUnpaidWins,
+    createWinIntent,
+    confirmWinIntent,
     getCompletedShowsForShipping,
     getShowShipments,
     generateAgoraToken,
@@ -305,4 +373,5 @@ exports.AuctionControllers = {
     spinWheel,
     getStreamSales,
     getStreamSummary,
+    getStreamAdminOverview,
 };

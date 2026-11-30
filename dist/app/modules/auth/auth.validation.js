@@ -47,12 +47,14 @@ const resetPasswordZodSchema = zod_1.z.object({
 });
 const loginZodSchema = zod_1.z.object({
     body: zod_1.z.object({
+        // The app's field is "Email or username", so accept either here.
         email: zod_1.z
             .string()
+            .trim()
             .optional()
-            .refine(value => !value || /^\S+@\S+\.\S+$/.test(value), {
-            message: 'Invalid email format',
-        }),
+            .refine(value => !value ||
+            /^\S+@\S+\.\S+$/.test(value) ||
+            /^[A-Za-z0-9._-]{3,30}$/.test(value), { message: 'Enter a valid email or username' }),
         phone: zod_1.z
             .string()
             .optional()

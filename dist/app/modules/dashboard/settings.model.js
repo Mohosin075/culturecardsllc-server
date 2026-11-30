@@ -3,6 +3,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SystemSettings = void 0;
 const mongoose_1 = require("mongoose");
 const systemSettingsSchema = new mongoose_1.Schema({
+    // Revenue figures count only from this date (earlier = testing).
+    revenueStartDate: { type: Date },
     commissionSettings: {
         purchaseCommission: { type: Number, default: 5 },
         tradeCommission: { type: Number, default: 2.5 },
@@ -13,6 +15,11 @@ const systemSettingsSchema = new mongoose_1.Schema({
         tradeFeePercentPerSide: { type: Number, default: 4 },
         stripePercent: { type: Number, default: 2.9 },
         stripeFlatFee: { type: Number, default: 0.3 },
+    },
+    tradeRules: {
+        materialFee: { type: Number, default: 2 },
+        paymentWindowHours: { type: Number, default: 48 },
+        shipByBusinessDays: { type: Number, default: 7 },
     },
     paymentGateway: {
         primaryProcessor: { type: String, default: 'Stripe' },

@@ -72,5 +72,21 @@ router.post('/decline/:id', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.
 router.post('/complete/:id', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), trade_controller_1.TradeControllers.completeTradeOffer);
 // GET /settlement/:id — what each side of the trade still owes
 router.get('/settlement/:id', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), trade_controller_1.TradeControllers.getTradeSettlement);
+// POST /:id/extra-charge — pay a label that cost more than its estimate
+router.post('/:id/extra-charge', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), trade_controller_1.TradeControllers.payExtraCharge);
+// ============================================================
+// 3. ADMIN: TRADES THROUGH ARIES (receive, authenticate, ship back)
+// ============================================================
+const ADMINS = [user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN];
+router.get('/admin/list', (0, auth_1.default)(...ADMINS), trade_controller_1.TradeControllers.adminListTrades);
+router.post('/admin/:id/receive', (0, auth_1.default)(...ADMINS), (0, validateRequest_1.default)(trade_validation_1.TradeValidations.adminReceiveSchema), trade_controller_1.TradeControllers.adminMarkReceived);
+router.post('/admin/:id/authenticate', (0, auth_1.default)(...ADMINS), (0, validateRequest_1.default)(trade_validation_1.TradeValidations.adminAuthenticateSchema), trade_controller_1.TradeControllers.adminAuthenticate);
+router.post('/admin/:id/ship-back', (0, auth_1.default)(...ADMINS), trade_controller_1.TradeControllers.adminShipBack);
+router.post('/admin/:id/retry-labels', (0, auth_1.default)(...ADMINS), trade_controller_1.TradeControllers.adminRetryLabels);
+// Overriding a trade's status is for the super admin only (client #14).
+router.post('/admin/:id/complete', (0, auth_1.default)(user_1.USER_ROLES.SUPER_ADMIN), trade_controller_1.TradeControllers.adminComplete);
+router.post('/admin/:id/cancel', (0, auth_1.default)(user_1.USER_ROLES.SUPER_ADMIN), (0, validateRequest_1.default)(trade_validation_1.TradeValidations.adminCancelSchema), trade_controller_1.TradeControllers.adminCancel);
+// GET /:id — one trade with this user's labels and tracking (keep last)
+router.get('/:id', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), trade_controller_1.TradeControllers.getTradeDetail);
 exports.TradeRoutes = router;
 exports.default = exports.TradeRoutes;

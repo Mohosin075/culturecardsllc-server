@@ -18,6 +18,9 @@ const router = express_1.default.Router();
 router.post('/', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), (0, validateRequest_1.default)(order_validation_1.OrderValidations.createOrderSchema), order_controller_1.OrderControllers.createOrder);
 // GET /user — Fetch orders for the logged-in user (buyer or seller view)
 router.get('/user', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), order_controller_1.OrderControllers.getOrdersForUser);
+// GET /history — Sales (role=seller) or purchases (role=buyer) with a summary.
+// Must stay above /:id.
+router.get('/history', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), order_controller_1.OrderControllers.getOrderHistory);
 // GET /:id — Fetch single order by ID
 router.get('/:id', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), order_controller_1.OrderControllers.getOrderById);
 // PATCH /journey/:id — Push shipment checkpoint (seller or admin only)

@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SellerControllers = void 0;
+const appBounce_1 = require("../../../helpers/appBounce");
 const http_status_codes_1 = require("http-status-codes");
 const catchAsync_1 = __importDefault(require("../../../shared/catchAsync"));
 const sendResponse_1 = __importDefault(require("../../../shared/sendResponse"));
@@ -72,41 +73,7 @@ const getMyEarnings = (0, catchAsync_1.default)(async (req, res) => {
  * request. Bounce them back into the app via the deep link; the app then
  * re-reads the real status from `GET /seller/application`.
  */
-const renderBounce = (res, opts) => {
-    const deepLink = config_1.default.seller.appReturnDeepLink;
-    res.status(http_status_codes_1.StatusCodes.OK).send(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>ARIES</title>
-<style>
-  :root { color-scheme: dark; }
-  body {
-    margin: 0; min-height: 100vh; display: flex; align-items: center;
-    justify-content: center; background: #11111A; color: #fff;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    padding: 24px; text-align: center;
-  }
-  .card { max-width: 420px; }
-  h1 { font-size: 20px; margin: 0 0 12px; }
-  p { color: rgba(255,255,255,.65); font-size: 14px; line-height: 1.6; margin: 0 0 24px; }
-  a {
-    display: inline-block; background: #8B9BFF; color: #fff; text-decoration: none;
-    padding: 14px 28px; border-radius: 16px; font-weight: 700; font-size: 14px;
-  }
-</style>
-</head>
-<body>
-  <div class="card">
-    <h1>${opts.heading}</h1>
-    <p>${opts.body}</p>
-    <a href="${deepLink}">Return to ARIES</a>
-  </div>
-  <script>setTimeout(function () { window.location.replace(${JSON.stringify(deepLink)}) }, 600)</script>
-</body>
-</html>`);
-};
+const renderBounce = (res, opts) => (0, appBounce_1.renderAppBounce)(res, { ...opts, deepLink: config_1.default.seller.appReturnDeepLink });
 const stripeReturn = (0, catchAsync_1.default)(async (req, res) => {
     renderBounce(res, {
         heading: 'Return to ARIES',

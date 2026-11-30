@@ -82,6 +82,24 @@ const LiveStreamSchema = new mongoose_1.Schema({
         default: 0,
         min: 0,
     },
+    // Who has liked this show: one like per signed-in user. Not selected by
+    // default so stream lists stay small.
+    likedBy: {
+        type: [{ type: mongoose_1.Schema.Types.ObjectId, ref: 'User' }],
+        default: [],
+        select: false,
+    },
+    // Everyone who has joined this show at least once (signed-in users), so
+    // the host can say "N people have joined us". Not selected by default.
+    joinedUserIds: {
+        type: [{ type: mongoose_1.Schema.Types.ObjectId, ref: 'User' }],
+        default: [],
+        select: false,
+    },
+    totalJoined: {
+        type: Number,
+        default: 0,
+    },
     tipsTotal: {
         type: Number,
         default: 0,
@@ -142,7 +160,7 @@ const AuctionItemSchema = new mongoose_1.Schema({
     bidIncrement: {
         type: Number,
         default: 1,
-        min: 1,
+        min: 0.01,
     },
     timerDuration: {
         type: Number,
@@ -160,6 +178,36 @@ const AuctionItemSchema = new mongoose_1.Schema({
     timestamps: true,
     toJSON: { virtuals: true },
     toObject: { virtuals: true },
+});
+// ── Tell every connected app when a show starts or ends ──────────────────────
+// Shows change status from many places (the host, an admin, a seller being
+// removed, the host-disconnect grace timer). Hooking the model catches all of
+// them, so home screens can refresh their "Live now" list straight away.
+const announceLiveListChanged = (streamId, status) => {
+    const io = global.io;
+    if (!io)
+        return;
+    io.emit('live-streams-changed', {
+        streamId: streamId ? String(streamId) : undefined,
+        status: status ? String(status) : undefined,
+    });
+};
+LiveStreamSchema.pre('save', function (next) {
+    ;
+    this.$locals.statusChanged = this.isNew || this.isModified('status');
+    next();
+});
+LiveStreamSchema.post('save', function (doc) {
+    var _a;
+    if ((_a = doc.$locals) === null || _a === void 0 ? void 0 : _a.statusChanged)
+        announceLiveListChanged(doc._id, doc.status);
+});
+LiveStreamSchema.post(['updateOne', 'updateMany', 'findOneAndUpdate'], function () {
+    var _a, _b, _c, _d, _e;
+    const update = ((_a = this.getUpdate) === null || _a === void 0 ? void 0 : _a.call(this)) || {};
+    const status = (_b = update.status) !== null && _b !== void 0 ? _b : (_c = update.$set) === null || _c === void 0 ? void 0 : _c.status;
+    if (status !== undefined)
+        announceLiveListChanged((_e = (_d = this.getQuery) === null || _d === void 0 ? void 0 : _d.call(this)) === null || _e === void 0 ? void 0 : _e._id, status);
 });
 exports.LiveStream = (0, mongoose_1.model)('LiveStream', LiveStreamSchema);
 exports.AuctionItem = (0, mongoose_1.model)('AuctionItem', AuctionItemSchema);

@@ -7,6 +7,7 @@ exports.TipServices = void 0;
 const http_status_codes_1 = require("http-status-codes");
 const mongoose_1 = require("mongoose");
 const stripe_1 = __importDefault(require("../../../config/stripe"));
+const config_1 = __importDefault(require("../../../config"));
 const ApiError_1 = __importDefault(require("../../../errors/ApiError"));
 const auction_model_1 = require("../auction/auction.model");
 const user_model_1 = require("../user/user.model");
@@ -78,6 +79,9 @@ const createTipIntent = async (user, payload) => {
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.NOT_FOUND, 'Sender user not found.');
     }
     const sellerId = stream.sellerId;
+    if (String(sellerId) === String(user.userId)) {
+        throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, 'You cannot tip your own show.');
+    }
     const senderName = sender.fullName || sender.name || 'A Supporter';
     const senderImage = sender.profile || sender.image || sender.photo || '';
     const customerId = await getOrCreateStripeCustomer(sender);
@@ -192,7 +196,7 @@ const createTipIntent = async (user, payload) => {
         platformFee: 0,
         totalCharged: fees.totalCharged,
         sellerNetAmount: fees.sellerNetAmount,
-        publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || 'pk_test_51NJLdJF5nDLFMGmox0iseTJZp42wfLi6Ub41OGs7hoMl0GSFe93a0My7PxdF2eKsxV1rvUf8vVw4p6jl9h9pCmEQ00WSln5w44',
+        publishableKey: config_1.default.stripe.publishableKey,
     };
 };
 /**
@@ -327,7 +331,58 @@ const getMySellerTips = async (userId) => {
         tips,
     };
 };
+/**
+ * 5. Admin: every tip on the platform, newest first, with totals.
+ */
+const getAllTipsForAdmin = async (query) => {
+    const page = Math.max(parseInt(query.page) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(query.limit) || 20, 1), 100);
+    const filter = {};
+    if (['pending', 'succeeded', 'failed'].includes(query.status)) {
+        filter.status = query.status;
+    }
+    if (query.streamId && mongoose_1.Types.ObjectId.isValid(query.streamId)) {
+        filter.streamId = new mongoose_1.Types.ObjectId(query.streamId);
+    }
+    const [tips, total, totals] = await Promise.all([
+        tip_model_1.Tip.find(filter)
+            .populate('streamId', 'title coverImage')
+            .populate('sellerId', 'name email')
+            .sort({ createdAt: -1 })
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .lean(),
+        tip_model_1.Tip.countDocuments(filter),
+        tip_model_1.Tip.aggregate([
+            { $match: { status: 'succeeded' } },
+            {
+                $group: {
+                    _id: null,
+                    count: { $sum: 1 },
+                    tipped: { $sum: '$amount' },
+                    platformFees: { $sum: '$platformFee' },
+                    processingFees: { $sum: '$processingFee' },
+                    sellerNet: { $sum: '$sellerNetAmount' },
+                },
+            },
+        ]),
+    ]);
+    const t = totals[0] || {};
+    const round = (n) => Number((n || 0).toFixed(2));
+    return {
+        summary: {
+            count: t.count || 0,
+            tipped: round(t.tipped),
+            platformFees: round(t.platformFees),
+            processingFees: round(t.processingFees),
+            sellerNet: round(t.sellerNet),
+        },
+        meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+        tips,
+    };
+};
 exports.TipServices = {
+    getAllTipsForAdmin,
     createTipIntent,
     confirmTip,
     getStreamTips,

@@ -3,8 +3,9 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.WebhookService = void 0;
+exports.WebhookService = exports.createAuctionWinOrder = void 0;
 const http_status_codes_1 = require("http-status-codes");
+const orderAddress_1 = require("../order/orderAddress");
 const stripe_1 = __importDefault(require("../../../config/stripe"));
 const ApiError_1 = __importDefault(require("../../../errors/ApiError"));
 const payment_model_1 = require("./payment.model");
@@ -20,8 +21,92 @@ const user_model_1 = require("../user/user.model");
 const shippingHelper_1 = require("../../../helpers/shippingHelper");
 const tradeVote_service_1 = require("../trade/tradeVote.service");
 const partner_service_1 = require("../partner/partner.service");
+const order_service_1 = require("../order/order.service");
+/** ARIES's application fee on a Stripe payment intent, in dollars. */
+const platformFeeOf = (paymentIntent) => {
+    const cents = paymentIntent === null || paymentIntent === void 0 ? void 0 : paymentIntent.application_fee_amount;
+    return typeof cents === 'number' ? cents / 100 : 0;
+};
+/**
+ * Creates the order for a paid auction win and tells the seller. Shared by the
+ * Stripe Checkout path and the in-app PaymentSheet path. Runs inside the
+ * caller's Mongo transaction; seller alerts run after it commits.
+ */
+const createAuctionWinOrder = async (args) => {
+    const { meta, totalPaid, paymentIntentId, stripeAccountId, platformFee, mongoSession, afterCommit, shippingOverride } = args;
+    const product = await product_model_1.Product.findById(meta.productId).session(mongoSession);
+    if (product) {
+        const buyerUser = await user_model_1.User.findById(meta.winnerId).session(mongoSession);
+        const shippingAddress = shippingOverride || (0, orderAddress_1.savedDeliveryAddress)(buyerUser);
+        const auction = meta.auctionItemId
+            ? await auction_model_1.AuctionItem.findById(meta.auctionItemId).select('streamId').session(mongoSession)
+            : null;
+        const orderPayload = {
+            buyerId: meta.winnerId,
+            sellerId: meta.sellerId,
+            streamId: auction === null || auction === void 0 ? void 0 : auction.streamId,
+            productId: meta.productId,
+            purchaseType: 'auction_win',
+            paymentIntentId,
+            stripeAccountId,
+            paymentStatus: 'paid',
+            deliveryStatus: 'pending',
+            shippingAddress,
+            amountDetails: {
+                itemSubtotal: totalPaid,
+                shipping: 0,
+                taxes: 0,
+                processingFee: 0,
+                charityContribution: 0,
+                totalPaid: totalPaid,
+                platformFee,
+            },
+        };
+        await (0, shippingHelper_1.initializeOrderShipping)(orderPayload, product);
+        // Create order
+        const [order] = await order_model_1.Order.create([orderPayload], { session: mongoSession });
+        // Tell the seller right away (in-app notification, socket, push).
+        afterCommit.push(() => { var _a; return (0, order_service_1.notifySellerOfNewOrder)(order, product.title, (_a = product.images) === null || _a === void 0 ? void 0 : _a[0]); });
+        // Record partner commission (50/50 split)
+        partner_service_1.PartnerService.recordCommissionForOrder({
+            buyerId: meta.winnerId,
+            orderId: order._id.toString(),
+            transactionAmount: totalPaid,
+        }).catch(err => console.error('Partner commission error in webhook:', err));
+        // Decrement product stock by 1; mark status as sold only when remaining stock reaches 0
+        const currentStock = typeof product.stock === 'number' ? product.stock : 1;
+        const newStock = Math.max(0, currentStock - 1);
+        const newStatus = newStock > 0 ? 'active' : 'sold';
+        await product_model_1.Product.findByIdAndUpdate(meta.productId, { status: newStatus, stock: newStock }, { session: mongoSession });
+        // Chat message to seller
+        const chat = await chat_model_1.Chat.findOne({
+            participants: { $all: [meta.winnerId, meta.sellerId] },
+        });
+        if (chat) {
+            await message_model_1.Message.create([
+                {
+                    chatId: chat._id,
+                    sender: meta.winnerId,
+                    text: `🏆 Auction Won! Payment complete. Order #${order._id.toString().substring(0, 8).toUpperCase()} created.`,
+                    messageType: 'order_update',
+                    seen: false,
+                    metadata: { orderId: order._id.toString(), statusLabel: 'AUCTION WON 🏆' },
+                },
+            ], { session: mongoSession });
+        }
+        // Socket notify seller
+        if (server_1.io) {
+            server_1.io.to(meta.sellerId).emit('auction-payment-received', {
+                orderId: order._id.toString(),
+                productId: meta.productId,
+                message: 'Auction payment received! Order created.',
+            });
+        }
+    }
+};
+exports.createAuctionWinOrder = createAuctionWinOrder;
 const handleCheckoutSessionCompleted = async (sessionData, stripeAccountId) => {
-    var _a, _b, _c, _d, _e, _f, _g, _h;
+    var _a, _b, _c, _d, _e;
     try {
         console.log('🔔 Processing Checkout Session Completed:', sessionData.id);
         const sessionWithDetails = await stripe_1.default.checkout.sessions.retrieve(sessionData.id, {
@@ -41,6 +126,8 @@ const handleCheckoutSessionCompleted = async (sessionData, stripeAccountId) => {
         }
         const mongoSession = await payment_model_1.Payment.startSession();
         mongoSession.startTransaction();
+        // Work that must wait until the transaction has committed.
+        const afterCommit = [];
         try {
             const payment = await payment_model_1.Payment.findOne({
                 $or: [
@@ -53,6 +140,18 @@ const handleCheckoutSessionCompleted = async (sessionData, stripeAccountId) => {
             }
             if (payment.status === 'succeeded') {
                 await mongoSession.commitTransaction();
+                // An auction win already paid in the app (PaymentSheet) and then paid
+                // again on the old Checkout link: give the second payment back.
+                const purchase = (_b = sessionWithDetails.metadata) === null || _b === void 0 ? void 0 : _b.purchaseType;
+                if (purchase === 'auction_win' &&
+                    payment.paymentIntentId &&
+                    payment.paymentIntentId !== lookupId &&
+                    lookupId.startsWith('pi_')) {
+                    await stripe_1.default.refunds
+                        .create({ payment_intent: lookupId, refund_application_fee: true }, stripeAccountId ? { stripeAccount: stripeAccountId } : undefined)
+                        .then(() => console.log(`[AuctionWin] Refunded duplicate checkout payment ${lookupId}`))
+                        .catch(err => console.error(`[AuctionWin] Duplicate refund failed for ${lookupId}:`, err === null || err === void 0 ? void 0 : err.message));
+                }
                 return;
             }
             payment.status = 'succeeded';
@@ -69,89 +168,25 @@ const handleCheckoutSessionCompleted = async (sessionData, stripeAccountId) => {
                 }
                 if (paidOrder) {
                     const paidOrderAny = paidOrder;
-                    const totalPaid = (sessionWithDetails.amount_total || 0) / 100 || ((_b = paidOrderAny.amountDetails) === null || _b === void 0 ? void 0 : _b.totalPaid) || 0;
+                    const totalPaid = (sessionWithDetails.amount_total || 0) / 100 || ((_c = paidOrderAny.amountDetails) === null || _c === void 0 ? void 0 : _c.totalPaid) || 0;
                     partner_service_1.PartnerService.recordCommissionForOrder({
-                        buyerId: (_c = paidOrderAny.buyerId) === null || _c === void 0 ? void 0 : _c.toString(),
-                        orderId: (_d = paidOrderAny._id) === null || _d === void 0 ? void 0 : _d.toString(),
+                        buyerId: (_d = paidOrderAny.buyerId) === null || _d === void 0 ? void 0 : _d.toString(),
+                        orderId: (_e = paidOrderAny._id) === null || _e === void 0 ? void 0 : _e.toString(),
                         transactionAmount: totalPaid,
                     }).catch(err => console.error('Partner commission error for buy_now:', err));
                 }
             }
             // ─── AUCTION WIN: create order + mark product sold ─────────────────────────
             if (purchaseType === 'auction_win' && meta.productId && meta.winnerId && meta.sellerId) {
-                const product = await product_model_1.Product.findById(meta.productId).session(mongoSession);
-                if (product) {
-                    const totalPaid = (sessionWithDetails.amount_total || 0) / 100;
-                    const buyerUser = await user_model_1.User.findById(meta.winnerId).session(mongoSession);
-                    const shippingAddress = {
-                        street: ((_e = buyerUser === null || buyerUser === void 0 ? void 0 : buyerUser.address) === null || _e === void 0 ? void 0 : _e.presentAddress) || '123 Collectors St',
-                        city: ((_f = buyerUser === null || buyerUser === void 0 ? void 0 : buyerUser.address) === null || _f === void 0 ? void 0 : _f.city) || 'Collector City',
-                        state: 'AP',
-                        postalCode: ((_g = buyerUser === null || buyerUser === void 0 ? void 0 : buyerUser.address) === null || _g === void 0 ? void 0 : _g.postalCode) || '10001',
-                        country: ((_h = buyerUser === null || buyerUser === void 0 ? void 0 : buyerUser.address) === null || _h === void 0 ? void 0 : _h.country) || 'US',
-                    };
-                    const auction = meta.auctionItemId
-                        ? await auction_model_1.AuctionItem.findById(meta.auctionItemId).select('streamId').session(mongoSession)
-                        : null;
-                    const orderPayload = {
-                        buyerId: meta.winnerId,
-                        sellerId: meta.sellerId,
-                        streamId: auction === null || auction === void 0 ? void 0 : auction.streamId,
-                        productId: meta.productId,
-                        purchaseType: 'auction_win',
-                        paymentIntentId: lookupId,
-                        stripeAccountId,
-                        paymentStatus: 'paid',
-                        deliveryStatus: 'pending',
-                        shippingAddress,
-                        amountDetails: {
-                            itemSubtotal: totalPaid,
-                            shipping: 0,
-                            taxes: 0,
-                            processingFee: 0,
-                            charityContribution: 0,
-                            totalPaid: totalPaid,
-                        },
-                    };
-                    await (0, shippingHelper_1.initializeOrderShipping)(orderPayload, product);
-                    // Create order
-                    const [order] = await order_model_1.Order.create([orderPayload], { session: mongoSession });
-                    // Record partner commission (50/50 split)
-                    partner_service_1.PartnerService.recordCommissionForOrder({
-                        buyerId: meta.winnerId,
-                        orderId: order._id.toString(),
-                        transactionAmount: totalPaid,
-                    }).catch(err => console.error('Partner commission error in webhook:', err));
-                    // Decrement product stock by 1; mark status as sold only when remaining stock reaches 0
-                    const currentStock = typeof product.stock === 'number' ? product.stock : 1;
-                    const newStock = Math.max(0, currentStock - 1);
-                    const newStatus = newStock > 0 ? 'active' : 'sold';
-                    await product_model_1.Product.findByIdAndUpdate(meta.productId, { status: newStatus, stock: newStock }, { session: mongoSession });
-                    // Chat message to seller
-                    const chat = await chat_model_1.Chat.findOne({
-                        participants: { $all: [meta.winnerId, meta.sellerId] },
-                    });
-                    if (chat) {
-                        await message_model_1.Message.create([
-                            {
-                                chatId: chat._id,
-                                sender: meta.winnerId,
-                                text: `🏆 Auction Won! Payment complete. Order #${order._id.toString().substring(0, 8).toUpperCase()} created.`,
-                                messageType: 'order_update',
-                                seen: false,
-                                metadata: { orderId: order._id.toString(), statusLabel: 'AUCTION WON 🏆' },
-                            },
-                        ], { session: mongoSession });
-                    }
-                    // Socket notify seller
-                    if (server_1.io) {
-                        server_1.io.to(meta.sellerId).emit('auction-payment-received', {
-                            orderId: order._id.toString(),
-                            productId: meta.productId,
-                            message: 'Auction payment received! Order created.',
-                        });
-                    }
-                }
+                await (0, exports.createAuctionWinOrder)({
+                    meta,
+                    totalPaid: (sessionWithDetails.amount_total || 0) / 100,
+                    paymentIntentId: lookupId,
+                    stripeAccountId,
+                    platformFee: platformFeeOf(sessionWithDetails.payment_intent),
+                    mongoSession,
+                    afterCommit,
+                });
             }
             // ─── TRADE SUPPLEMENT: complete trade ownership swap ─────────────────────
             if (purchaseType === 'trade_supplement' && meta.tradeOfferId) {
@@ -201,6 +236,9 @@ const handleCheckoutSessionCompleted = async (sessionData, stripeAccountId) => {
             }
             await mongoSession.commitTransaction();
             console.log(`✅ Payment processed: ${sessionWithDetails.id} [${purchaseType || 'unknown'}]`);
+            for (const job of afterCommit) {
+                await job().catch(err => console.error('Post-payment notify failed:', err));
+            }
             // Send confirmation email
             await emailHelper_1.emailHelper.sendEmail({
                 to: payment.userEmail,
@@ -232,7 +270,9 @@ const handleCheckoutSessionExpired = async (session) => {
                 { 'metadata.checkoutSessionId': session.id },
             ],
         }).session(mongoSession);
-        if (payment) {
+        // A win paid another way (in-app PaymentSheet) is not undone when its
+        // unused Checkout link expires.
+        if (payment && payment.status !== 'succeeded') {
             payment.status = 'failed';
             payment.metadata = { ...payment.metadata, ...session, expired: true };
             await payment.save({ session: mongoSession });
@@ -349,6 +389,10 @@ const handlePaymentFailure = async (paymentIntent) => {
     }
 };
 exports.WebhookService = {
+    // Also used to settle a checkout we look up directly (when a webhook was
+    // missed, or locally where Stripe can't reach the server).
+    handleCheckoutSessionCompleted,
+    handleCheckoutSessionExpired,
     handleWebhook: async (payload) => {
         try {
             const event = JSON.parse(payload.body.toString());

@@ -11,6 +11,13 @@ const auction_validation_1 = require("./auction.validation");
 const auth_1 = __importDefault(require("../../middleware/auth"));
 const user_1 = require("../../../enum/user");
 const router = express_1.default.Router();
+// Public: Stripe's browser redirect after checkout (no app token available).
+router.get('/checkout/return', auction_controller_1.AuctionControllers.checkoutReturn);
+router.get('/checkout/cancel', auction_controller_1.AuctionControllers.checkoutCancel);
+router.get('/wins/unpaid', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_ROLES.BUYER), auction_controller_1.AuctionControllers.getMyUnpaidWins);
+// In-app (PaymentSheet) payment for a win: start, then confirm.
+router.post('/wins/:paymentId/intent', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_ROLES.BUYER), auction_controller_1.AuctionControllers.createWinIntent);
+router.post('/wins/:paymentId/confirm', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_ROLES.BUYER), auction_controller_1.AuctionControllers.confirmWinIntent);
 router.get('/shipping/shows', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_ROLES.BUYER), auction_controller_1.AuctionControllers.getCompletedShowsForShipping);
 router.get('/shipping/shows/:streamId', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_ROLES.BUYER), auction_controller_1.AuctionControllers.getShowShipments);
 // GET /token — Generate Agora RTC token (authenticated users only)
@@ -25,6 +32,8 @@ router.post('/stream/:streamId/bookmark', (0, auth_1.default)(user_1.USER_ROLES.
 router.get('/saved-shows', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), auction_controller_1.AuctionControllers.getSavedShows);
 // GET /streams — List all live streams (public)
 router.get('/streams', auction_controller_1.AuctionControllers.getLiveStreams);
+// GET /admin/stream/:streamId/overview — Per-show inventory, giveaways, spins and tips (admin only)
+router.get('/admin/stream/:streamId/overview', (0, auth_1.default)(user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), auction_controller_1.AuctionControllers.getStreamAdminOverview);
 // PATCH /stream/:streamId/inventory — Update inventory products attached to a live stream (seller only)
 router.patch('/stream/:streamId/inventory', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), (0, validateRequest_1.default)(auction_validation_1.AuctionValidations.updateStreamInventorySchema), auction_controller_1.AuctionControllers.updateStreamInventory);
 // GET /stream/:streamId/inventory — Get inventory products attached to a live stream (public/auth)

@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.dashboardService = void 0;
+const marketplaceCharge_1 = require("../payment/marketplaceCharge");
 const user_model_1 = require("../user/user.model");
 const order_model_1 = require("../order/order.model");
 const payment_model_1 = require("../payment/payment.model");
@@ -20,6 +21,49 @@ const seller_service_1 = require("../seller/seller.service");
 const http_status_codes_1 = require("http-status-codes");
 const ApiError_1 = __importDefault(require("../../../errors/ApiError"));
 const user_1 = require("../../../enum/user");
+/**
+ * Revenue figures only count money from this date on. Everything earlier was
+ * developer testing and is hidden from the totals (not deleted). Change it in
+ * SystemSettings.revenueStartDate.
+ */
+const REVENUE_START_DEFAULT = new Date('2026-11-27T18:00:00.000Z'); // 28 Nov 2026, Dhaka
+const revenueStart = async () => {
+    try {
+        const s = await settings_model_1.SystemSettings.findOne().select('revenueStartDate').lean();
+        return (s === null || s === void 0 ? void 0 : s.revenueStartDate) ? new Date(s.revenueStartDate) : REVENUE_START_DEFAULT;
+    }
+    catch (_a) {
+        return REVENUE_START_DEFAULT;
+    }
+};
+/** Start of the current calendar period (UTC) and of the one before it. */
+const calendarRange = (range) => {
+    const now = new Date();
+    const y = now.getUTCFullYear();
+    const m = now.getUTCMonth();
+    const d = now.getUTCDate();
+    if (range === 'today') {
+        const start = new Date(Date.UTC(y, m, d));
+        return { start, priorStart: new Date(Date.UTC(y, m, d - 1)) };
+    }
+    if (range === 'week') {
+        const dow = (now.getUTCDay() + 6) % 7; // Monday = 0
+        const start = new Date(Date.UTC(y, m, d - dow));
+        return { start, priorStart: new Date(Date.UTC(y, m, d - dow - 7)) };
+    }
+    if (range === 'month') {
+        return { start: new Date(Date.UTC(y, m, 1)), priorStart: new Date(Date.UTC(y, m - 1, 1)) };
+    }
+    if (range === 'year') {
+        return { start: new Date(Date.UTC(y, 0, 1)), priorStart: new Date(Date.UTC(y - 1, 0, 1)) };
+    }
+    return null;
+};
+/** A createdAt range that never reaches before the revenue start date. */
+const since = (start, range) => ({
+    ...(range || {}),
+    $gte: (range === null || range === void 0 ? void 0 : range.$gte) && range.$gte > start ? range.$gte : start,
+});
 class DashboardService {
     // 1. GET /overview
     async getOverviewData() {
@@ -40,15 +84,16 @@ class DashboardService {
                 trade_model_1.TradeOffer.countDocuments({ createdAt: { $gte: startOfToday } }),
                 support_model_1.Support.countDocuments({ status: 'pending' }),
             ]);
+            const revStart = await revenueStart();
             const revenueResult = await order_model_1.Order.aggregate([
-                { $match: { paymentStatus: 'paid' } },
+                { $match: { paymentStatus: 'paid', createdAt: { $gte: revStart } } },
                 { $group: { _id: null, total: { $sum: '$amountDetails.totalPaid' } } },
             ]);
             const totalRevenue = ((_a = revenueResult[0]) === null || _a === void 0 ? void 0 : _a.total) || 0;
             const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
             const revenueLast7DaysRaw = await order_model_1.Order.aggregate([
                 {
-                    $match: { paymentStatus: 'paid', createdAt: { $gte: sevenDaysAgo } },
+                    $match: { paymentStatus: 'paid', createdAt: since(revStart, { $gte: sevenDaysAgo }) },
                 },
                 {
                     $group: {
@@ -525,9 +570,26 @@ class DashboardService {
     async getPaymentsData(query) {
         try {
             // 1. Get all successful payments
-            const payments = await payment_model_1.Payment.find({ status: 'succeeded' })
+            const revStart = await revenueStart();
+            const payments = await payment_model_1.Payment.find({ status: 'succeeded', createdAt: { $gte: revStart } })
                 .sort({ createdAt: -1 })
                 .populate('userId', 'name fullName email');
+            // ARIES's real cut: the Stripe application fee recorded on the order,
+            // or the configured sale fee for older orders that predate recording it.
+            const fees = await marketplaceCharge_1.MarketplaceCharge.getFeeSettings();
+            const salePct = fees.saleFeePercent / 100;
+            const paidOrders = await order_model_1.Order.find({ paymentStatus: 'paid', createdAt: { $gte: revStart } });
+            const feeOfOrder = (o) => {
+                var _a, _b;
+                return ((_a = o.amountDetails) === null || _a === void 0 ? void 0 : _a.platformFee) > 0
+                    ? o.amountDetails.platformFee
+                    : parseFloat(((((_b = o.amountDetails) === null || _b === void 0 ? void 0 : _b.itemSubtotal) || 0) * salePct).toFixed(2));
+            };
+            const orderByPaymentId = new Map();
+            paidOrders.forEach((o) => {
+                if (o.paymentIntentId)
+                    orderByPaymentId.set(o.paymentIntentId, o);
+            });
             // Calculate totals
             let totalRevenue = 0;
             let commissionEarned = 0;
@@ -548,7 +610,8 @@ class DashboardService {
                 }
                 else {
                     txType = 'Purchase';
-                    commission = parseFloat((amount * 0.05).toFixed(2)); // 5% commission
+                    const order = orderByPaymentId.get(p.paymentIntentId);
+                    commission = order ? feeOfOrder(order) : parseFloat((amount * salePct).toFixed(2));
                 }
                 commissionEarned += commission;
                 return {
@@ -562,12 +625,11 @@ class DashboardService {
                 };
             });
             // 2. Compute completed and pending payouts dynamically based on order delivery status
-            const paidOrders = await order_model_1.Order.find({ paymentStatus: 'paid' });
             let completedPayouts = 0;
             let pendingPayouts = 0;
             paidOrders.forEach((o) => {
                 var _a;
-                const sellerShare = parseFloat(((((_a = o.amountDetails) === null || _a === void 0 ? void 0 : _a.totalPaid) || 0) * 0.95).toFixed(2));
+                const sellerShare = parseFloat(((((_a = o.amountDetails) === null || _a === void 0 ? void 0 : _a.totalPaid) || 0) - feeOfOrder(o)).toFixed(2));
                 if (o.deliveryStatus === 'delivered') {
                     completedPayouts += sellerShare;
                 }
@@ -728,7 +790,14 @@ class DashboardService {
             let dateFilter = {};
             let priorFilter = {};
             const range = query.range || '30d';
-            if (range !== 'all') {
+            // Calendar periods (UTC): today, this week (from Monday), this month,
+            // this year — each compared with the period just before it.
+            const calendar = calendarRange(range);
+            if (calendar) {
+                dateFilter = { createdAt: { $gte: calendar.start } };
+                priorFilter = { createdAt: { $gte: calendar.priorStart, $lt: calendar.start } };
+            }
+            else if (range !== 'all') {
                 const now = new Date();
                 let days = 30;
                 if (range === '7d')
@@ -742,12 +811,37 @@ class DashboardService {
                 dateFilter = { createdAt: { $gte: currentStart } };
                 priorFilter = { createdAt: { $gte: priorStart, $lt: currentStart } };
             }
+            const revStart = await revenueStart();
+            const feeSettings = await marketplaceCharge_1.MarketplaceCharge.getFeeSettings();
+            const platformFeeSum = async (createdAt) => {
+                var _a;
+                const r = await order_model_1.Order.aggregate([
+                    { $match: { paymentStatus: 'paid', createdAt } },
+                    {
+                        $group: {
+                            _id: null,
+                            total: {
+                                $sum: {
+                                    $cond: [
+                                        { $gt: ['$amountDetails.platformFee', 0] },
+                                        '$amountDetails.platformFee',
+                                        { $multiply: [{ $ifNull: ['$amountDetails.itemSubtotal', 0] }, feeSettings.saleFeePercent / 100] },
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                ]);
+                return parseFloat((((_a = r[0]) === null || _a === void 0 ? void 0 : _a.total) || 0).toFixed(2));
+            };
+            const platformFees = await platformFeeSum(since(revStart, dateFilter.createdAt));
+            const priorPlatformFees = range !== 'all' ? await platformFeeSum(since(revStart, priorFilter.createdAt)) : 0;
             // 1. Revenue & Counts (Current period)
             const currentRevenueDb = await order_model_1.Order.aggregate([
                 {
                     $match: {
                         paymentStatus: 'paid',
-                        ...(dateFilter.createdAt ? { createdAt: dateFilter.createdAt } : {}),
+                        createdAt: since(revStart, dateFilter.createdAt),
                     },
                 },
                 {
@@ -768,7 +862,7 @@ class DashboardService {
                     {
                         $match: {
                             paymentStatus: 'paid',
-                            createdAt: priorFilter.createdAt,
+                            createdAt: since(revStart, priorFilter.createdAt),
                         },
                     },
                     {
@@ -813,7 +907,7 @@ class DashboardService {
                 {
                     $match: {
                         paymentStatus: 'paid',
-                        ...(dateFilter.createdAt ? { createdAt: dateFilter.createdAt } : {}),
+                        createdAt: since(revStart, dateFilter.createdAt),
                     },
                 },
                 {
@@ -851,7 +945,7 @@ class DashboardService {
                 {
                     $match: {
                         paymentStatus: 'paid',
-                        ...(dateFilter.createdAt ? { createdAt: dateFilter.createdAt } : {}),
+                        createdAt: since(revStart, dateFilter.createdAt),
                     },
                 },
                 {
@@ -976,6 +1070,8 @@ class DashboardService {
                 summary: {
                     totalSales: currentRevenue,
                     totalSalesChange: salesChange,
+                    platformFees,
+                    platformFeesChange: range !== 'all' ? calcPercentageChange(platformFees, priorPlatformFees) : '+0%',
                     activeUsers: currentActiveUsers,
                     activeUsersChange: activeUsersChange,
                     avgTransaction: currentAvg,
@@ -1015,6 +1111,7 @@ class DashboardService {
             return {
                 commissionSettings: settings.commissionSettings,
                 marketplaceFees: settings.marketplaceFees,
+                tradeRules: settings.tradeRules,
                 paymentGateway: settings.paymentGateway,
                 notificationSettings: settings.notificationSettings,
                 securitySettings: settings.securitySettings,
@@ -1038,6 +1135,22 @@ class DashboardService {
                     ...data.commissionSettings,
                 };
             }
+            // Field by field: the admin form may send just the one it changed.
+            const assignNumbers = (target, input) => {
+                for (const [key, value] of Object.entries(input || {})) {
+                    const n = Number(value);
+                    if (Number.isFinite(n) && n >= 0)
+                        target[key] = n;
+                }
+            };
+            if (data.marketplaceFees) {
+                assignNumbers(settings.marketplaceFees, data.marketplaceFees);
+                settings.markModified('marketplaceFees');
+            }
+            if (data.tradeRules) {
+                assignNumbers(settings.tradeRules, data.tradeRules);
+                settings.markModified('tradeRules');
+            }
             if (data.paymentGateway) {
                 settings.paymentGateway = {
                     ...settings.paymentGateway,
@@ -1060,6 +1173,7 @@ class DashboardService {
             return {
                 commissionSettings: settings.commissionSettings,
                 marketplaceFees: settings.marketplaceFees,
+                tradeRules: settings.tradeRules,
                 paymentGateway: settings.paymentGateway,
                 notificationSettings: settings.notificationSettings,
                 securitySettings: settings.securitySettings,

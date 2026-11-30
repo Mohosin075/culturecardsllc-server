@@ -23,6 +23,41 @@ const EMPTY_STRIPE_STATE = {
     pastDue: [],
 };
 /**
+ * A seller's saved Stripe account that this server's key cannot see — opened
+ * in test mode before the switch to live keys. Forget it so the seller is
+ * asked to set up payouts again instead of being shown a stale "ready".
+ */
+const forgetUnknownStripeAccount = async (application) => {
+    var _a;
+    const previous = (_a = application.stripe) === null || _a === void 0 ? void 0 : _a.accountId;
+    application.stripe = { ...EMPTY_STRIPE_STATE };
+    await application.save();
+    await user_model_1.User.updateOne({ _id: application.userId, stripeConnectedAccountId: previous }, { $unset: { stripeConnectedAccountId: 1 }, $set: { isStripeConnected: false } });
+    console.warn(`[SellerConnect] Forgot Stripe account ${previous} for seller ${application.userId}: not found with the current key`);
+};
+/**
+ * The seller's usable Stripe account id, opening a new account when there is
+ * none or the saved one does not exist for the current key.
+ */
+const ensureUsableStripeAccount = async (application, email) => {
+    var _a;
+    const saved = (_a = application.stripe) === null || _a === void 0 ? void 0 : _a.accountId;
+    if (saved) {
+        const account = await stripeConnect_service_1.StripeConnectService.retrieveAccountIfExists(saved);
+        if (account)
+            return saved;
+        await forgetUnknownStripeAccount(application);
+    }
+    const account = await stripeConnect_service_1.StripeConnectService.createConnectedAccount({
+        userId: application.userId.toString(),
+        email,
+    });
+    application.stripe = stripeConnect_service_1.StripeConnectService.mapAccountToState(account);
+    await application.save();
+    await user_model_1.User.updateOne({ _id: application.userId }, { $set: { stripeConnectedAccountId: account.id, isStripeConnected: false } });
+    return account.id;
+};
+/**
  * Stripe reports requirements as dotted keys (`individual.verification.document`).
  * Turn them into something a seller can read.
  */
@@ -107,7 +142,11 @@ const syncApplicationWithStripe = async (application) => {
     if (!((_a = application.stripe) === null || _a === void 0 ? void 0 : _a.accountId))
         return application;
     try {
-        const account = await stripeConnect_service_1.StripeConnectService.retrieveAccount(application.stripe.accountId);
+        const account = await stripeConnect_service_1.StripeConnectService.retrieveAccountIfExists(application.stripe.accountId);
+        if (!account) {
+            await forgetUnknownStripeAccount(application);
+            return application;
+        }
         application.stripe = stripeConnect_service_1.StripeConnectService.mapAccountToState(account);
         // Stripe form finished -> hand over to the ARIES admin queue.
         if (application.stripe.detailsSubmitted &&
@@ -150,6 +189,12 @@ const applyAsSeller = async (user, payload, ipAddress) => {
     // admin queue never shows an application with no Stripe account behind it.
     // On a re-apply the existing connected account is reused.
     let stripeState = application === null || application === void 0 ? void 0 : application.stripe;
+    if ((stripeState === null || stripeState === void 0 ? void 0 : stripeState.accountId) &&
+        application &&
+        !(await stripeConnect_service_1.StripeConnectService.retrieveAccountIfExists(stripeState.accountId))) {
+        await forgetUnknownStripeAccount(application);
+        stripeState = application.stripe;
+    }
     if (!(stripeState === null || stripeState === void 0 ? void 0 : stripeState.accountId)) {
         const account = await stripeConnect_service_1.StripeConnectService.createConnectedAccount({
             userId: user.userId.toString(),
@@ -211,15 +256,14 @@ const applyAsSeller = async (user, payload, ipAddress) => {
 };
 /** Mint a fresh hosted-onboarding link (the previous one expires quickly). */
 const getOnboardingLink = async (user) => {
-    var _a;
     const application = await seller_model_1.SellerApplication.findOne({ userId: user.userId });
     if (!application) {
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.NOT_FOUND, 'Submit your seller application first.');
     }
-    if (!((_a = application.stripe) === null || _a === void 0 ? void 0 : _a.accountId)) {
-        throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, 'No Stripe account is attached to this application yet.');
-    }
-    const onboardingUrl = await stripeConnect_service_1.StripeConnectService.createOnboardingLink(application.stripe.accountId);
+    // Opens a fresh account when the saved one predates the live keys.
+    const userData = await user_model_1.User.findById(user.userId).select('email');
+    const accountId = await ensureUsableStripeAccount(application, userData === null || userData === void 0 ? void 0 : userData.email);
+    const onboardingUrl = await stripeConnect_service_1.StripeConnectService.createOnboardingLink(accountId);
     return { onboardingUrl };
 };
 /** Express dashboard, for a seller who wants to change bank details later. */
@@ -358,8 +402,10 @@ const approveApplication = async (userId, adminId) => {
         user.roles.push(user_1.USER_ROLES.SELLER);
     }
     user.sellerVerified = true;
-    if (restoringAccess)
-        user.activeRole = user_1.USER_ROLES.SELLER;
+    // They applied in order to sell: land them in seller mode. Leaving
+    // activeRole on buyer made every seller-only route (Go Live, ...) answer
+    // 403 until they found the role switch themselves.
+    user.activeRole = user_1.USER_ROLES.SELLER;
     await user.save();
     server_1.io === null || server_1.io === void 0 ? void 0 : server_1.io.to(userId).emit('seller-onboarding-updated');
     return buildOnboardingState(application);

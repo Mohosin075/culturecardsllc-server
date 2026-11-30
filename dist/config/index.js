@@ -2,7 +2,7 @@
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
-var _a;
+var _a, _b;
 Object.defineProperty(exports, "__esModule", { value: true });
 const dotenv_1 = __importDefault(require("dotenv"));
 const path_1 = __importDefault(require("path"));
@@ -56,14 +56,50 @@ exports.default = {
     },
     stripe: {
         stripeSecretKey: envVars.STRIPE_API_SECRET,
+        /** pk_ key of the same account and mode; handed to the app for PaymentSheet. */
+        publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || '',
         webhookSecret: envVars.WEBHOOK_SECRET,
+        /**
+         * Stripe signs events from connected (seller) accounts with the secret of
+         * a separate "Connected accounts" endpoint. Both point at /webhook.
+         */
+        connectWebhookSecret: process.env.STRIPE_CONNECT_WEBHOOK_SECRET,
         paymentSuccess: process.env.SUCCESS_URL,
     },
     shipping: {
-        /** 'mock' until the EasyPost key arrives; then 'easypost'. */
+        /** 'mock' for testing; 'shippo' is the client's choice for launch. */
         provider: (process.env.SHIPPING_PROVIDER || 'mock'),
         easypostApiKey: process.env.EASYPOST_API_KEY,
         easypostWebhookSecret: process.env.EASYPOST_WEBHOOK_SECRET,
+        /** shippo_test_… while testing, shippo_live_… for real postage. */
+        shippoApiToken: process.env.SHIPPO_API_TOKEN,
+        /** Put in the webhook URL as ?token=… when creating it in Shippo. */
+        shippoWebhookToken: process.env.SHIPPO_WEBHOOK_TOKEN,
+        /** Only once Shippo support turns on HMAC signing for the account. */
+        shippoWebhookSecret: process.env.SHIPPO_WEBHOOK_SECRET,
+        /**
+         * Shippo refuses a label whose sender has no email, and sellers' ship-from
+         * addresses have none, so ARIES's own address stands in. It also keeps
+         * sellers' and buyers' personal emails off the carrier's records.
+         */
+        contactEmail: process.env.SHIPPING_CONTACT_EMAIL ||
+            ((_a = (process.env.EMAIL_FROM || '').match(/[^\s<>]+@[^\s<>]+/)) === null || _a === void 0 ? void 0 : _a[0]),
+        /**
+         * Where trade items go for authentication, and the sender on the labels
+         * that ship them back. Address from the client (2026-11-25); the name and
+         * phone are still to be confirmed, so both come from the env.
+         */
+        hubAddress: {
+            name: process.env.ARIES_HUB_NAME || 'ARIES Authentication',
+            company: process.env.ARIES_HUB_COMPANY || 'ARIES',
+            street1: process.env.ARIES_HUB_STREET1 || 'PO Box 770667',
+            street2: process.env.ARIES_HUB_STREET2 || undefined,
+            city: process.env.ARIES_HUB_CITY || 'Orlando',
+            state: process.env.ARIES_HUB_STATE || 'FL',
+            zip: process.env.ARIES_HUB_ZIP || '32877',
+            country: 'US',
+            phone: process.env.ARIES_HUB_PHONE || undefined,
+        },
     },
     agora: {
         app_id: process.env.AGORA_APP_ID,
@@ -86,6 +122,8 @@ exports.default = {
         connectCountry: process.env.STRIPE_CONNECT_COUNTRY || 'US',
         /** 5945 = Hobby, Toy and Game Shops — closest fit for a card marketplace. */
         connectMcc: process.env.STRIPE_CONNECT_MCC || '5945',
+        /** Stripe-Version sent with POST /v2/core/accounts. */
+        accountsV2ApiVersion: process.env.STRIPE_ACCOUNTS_V2_API_VERSION || '2026-11-18.preview',
         /** Stripe sends the seller here when the onboarding link has expired. */
         stripeRefreshUrl: process.env.STRIPE_CONNECT_REFRESH_URL ||
             `${process.env.SERVER_URL || 'http://localhost:5000'}/api/v1/seller/stripe/refresh`,
@@ -113,7 +151,7 @@ exports.default = {
         email: envVars.SUPER_ADMIN_EMAIL,
         password: envVars.SUPER_ADMIN_PASSWORD,
     },
-    cors_origins: ((_a = envVars.CORS_ORIGINS) === null || _a === void 0 ? void 0 : _a.split(',').map(origin => origin.trim())) || [],
+    cors_origins: ((_b = envVars.CORS_ORIGINS) === null || _b === void 0 ? void 0 : _b.split(',').map(origin => origin.trim())) || [],
     redis_url: envVars.REDIS_URL,
     deepLink: {
         androidPackageName: process.env.ANDROID_PACKAGE_NAME || 'com.culturecards.app',

@@ -18,15 +18,19 @@ const marketplaceCharge_1 = require("./marketplaceCharge");
 const webhook_service_1 = require("./webhook.service");
 const emailHelper_1 = require("../../../helpers/emailHelper");
 const invoiceHelper_1 = require("../../../helpers/invoiceHelper");
+/** The stored customer belongs to other Stripe keys, or was deleted. */
+const isMissingCustomer = (err) => (err === null || err === void 0 ? void 0 : err.code) === 'resource_missing' ||
+    /no such customer/i.test((err === null || err === void 0 ? void 0 : err.message) || '');
 const getOrCreateStripeCustomer = async (userData) => {
-    var _a, _b;
     let customerId = userData.stripeCustomerId;
     if (customerId) {
         try {
-            await stripe_1.default.customers.retrieve(customerId);
+            const existing = await stripe_1.default.customers.retrieve(customerId);
+            if (existing === null || existing === void 0 ? void 0 : existing.deleted)
+                customerId = undefined;
         }
         catch (err) {
-            if (((_a = err.raw) === null || _a === void 0 ? void 0 : _a.type) === 'invalid_request_error' || ((_b = err.message) === null || _b === void 0 ? void 0 : _b.includes('No such customer'))) {
+            if (isMissingCustomer(err)) {
                 customerId = undefined;
             }
             else {
@@ -47,7 +51,7 @@ const getOrCreateStripeCustomer = async (userData) => {
     return customerId;
 };
 const createCheckoutSession = async (user, payload) => {
-    var _a, _b;
+    var _a, _b, _c;
     try {
         const userData = await user_model_1.User.findById(user.userId);
         if (!userData) {
@@ -60,12 +64,20 @@ const createCheckoutSession = async (user, payload) => {
         // cannot be dialled down by the client.
         const productId = (_a = payload.metadata) === null || _a === void 0 ? void 0 : _a.productId;
         if (productId && mongoose_1.Types.ObjectId.isValid(String(productId))) {
-            const product = await product_model_1.Product.findById(productId).select('sellerId buyNowPrice estValue title isTradeOnly');
+            const product = await product_model_1.Product.findById(productId).select('sellerId buyNowPrice estValue title isTradeOnly status stock');
+            // Refuse before charging: a payment for an item that is gone would go
+            // through and only then fail to become an order.
+            if (product && (product.status !== 'active' || Number((_b = product.stock) !== null && _b !== void 0 ? _b : 1) <= 0)) {
+                throw new ApiError_1.default(http_status_codes_1.StatusCodes.CONFLICT, 'Sorry, this item is no longer available.');
+            }
+            if (product && String(product.sellerId) === String(user.userId)) {
+                throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, 'You cannot buy your own item.');
+            }
             if (product === null || product === void 0 ? void 0 : product.isTradeOnly) {
                 throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, 'This item is listed for trade only and cannot be bought.');
             }
             // Product purchases must settle on the seller's connected account.
-            const payableAccount = await marketplaceCharge_1.MarketplaceCharge.findPayableConnectedAccount((_b = product === null || product === void 0 ? void 0 : product.sellerId) === null || _b === void 0 ? void 0 : _b.toString());
+            const payableAccount = await marketplaceCharge_1.MarketplaceCharge.findPayableConnectedAccount((_c = product === null || product === void 0 ? void 0 : product.sellerId) === null || _c === void 0 ? void 0 : _c.toString());
             if (!(product === null || product === void 0 ? void 0 : product.sellerId) || !payableAccount) {
                 throw new ApiError_1.default(http_status_codes_1.StatusCodes.CONFLICT, 'This item is unavailable for purchase until the seller enables Stripe payments and payouts.');
             }
@@ -625,11 +637,27 @@ const getMyPaymentMethods = async (user) => {
     const userData = await user_model_1.User.findById(user.userId);
     if (!(userData === null || userData === void 0 ? void 0 : userData.stripeCustomerId))
         return [];
-    const paymentMethods = await stripe_1.default.paymentMethods.list({
-        customer: userData.stripeCustomerId,
-        type: 'card',
-    });
-    const customer = (await stripe_1.default.customers.retrieve(userData.stripeCustomerId));
+    let paymentMethods;
+    let customer;
+    try {
+        const found = await stripe_1.default.customers.retrieve(userData.stripeCustomerId);
+        if (found === null || found === void 0 ? void 0 : found.deleted)
+            throw Object.assign(new Error('No such customer'), { code: 'resource_missing' });
+        customer = found;
+        paymentMethods = await stripe_1.default.paymentMethods.list({
+            customer: userData.stripeCustomerId,
+            type: 'card',
+        });
+    }
+    catch (err) {
+        // A customer from old Stripe keys has no cards here. Forget it, so the
+        // next checkout or "add card" makes a fresh one.
+        if (!isMissingCustomer(err))
+            throw err;
+        userData.stripeCustomerId = undefined;
+        await userData.save();
+        return [];
+    }
     const defaultPaymentMethodId = (_a = customer.invoice_settings) === null || _a === void 0 ? void 0 : _a.default_payment_method;
     return paymentMethods.data.map(pm => {
         var _a, _b, _c, _d;

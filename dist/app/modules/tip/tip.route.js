@@ -13,6 +13,7 @@ const user_1 = require("../../../enum/user");
 const router = express_1.default.Router();
 router.post('/create-intent', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), (0, validateRequest_1.default)(tip_validation_1.TipValidation.createTipIntentZodSchema), tip_controller_1.TipController.createTipIntent);
 router.post('/confirm', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), (0, validateRequest_1.default)(tip_validation_1.TipValidation.confirmTipZodSchema), tip_controller_1.TipController.confirmTip);
+router.get('/admin/all', (0, auth_1.default)(user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), tip_controller_1.TipController.getAllTipsForAdmin);
 router.get('/stream/:streamId', (0, auth_1.default)(user_1.USER_ROLES.BUYER, user_1.USER_ROLES.SELLER, user_1.USER_ROLES.ADMIN, user_1.USER_ROLES.SUPER_ADMIN), tip_controller_1.TipController.getStreamTips);
 router.get('/my-tips', (0, auth_1.default)(user_1.USER_ROLES.SELLER, user_1.USER_ROLES.SUPER_ADMIN, user_1.USER_ROLES.ADMIN), tip_controller_1.TipController.getMySellerTips);
 exports.TipRoutes = router;

@@ -91,18 +91,19 @@ const scheduleHostStreamEnd = (io, streamId) => {
  * rest of the show. Counting the room is self-correcting instead.
  */
 const syncViewerCount = async (io, streamId) => {
-    var _a, _b;
+    var _a, _b, _c;
     const streamRoom = `stream:${streamId}`;
     let viewersCount;
     try {
         const sockets = await io.in(streamRoom).fetchSockets();
         viewersCount = sockets.length;
     }
-    catch (_c) {
+    catch (_d) {
         viewersCount = (_b = (_a = io.sockets.adapter.rooms.get(streamRoom)) === null || _a === void 0 ? void 0 : _a.size) !== null && _b !== void 0 ? _b : 0;
     }
-    await auction_model_1.LiveStream.findByIdAndUpdate(streamId, { $set: { viewersCount } });
-    io.to(streamRoom).emit('viewer-count-update', { streamId, viewersCount });
+    const updated = await auction_model_1.LiveStream.findByIdAndUpdate(streamId, { $set: { viewersCount } }, { new: true, projection: { totalJoined: 1 } }).lean();
+    const totalJoined = (_c = updated === null || updated === void 0 ? void 0 : updated.totalJoined) !== null && _c !== void 0 ? _c : 0;
+    io.to(streamRoom).emit('viewer-count-update', { streamId, viewersCount, totalJoined });
     return viewersCount;
 };
 const socket = (io) => {
@@ -117,15 +118,14 @@ const socket = (io) => {
             socket.userId = authenticatedUserId;
             socket.data.userId = authenticatedUserId; // survives fetchSockets() across Redis nodes
             socket.join(authenticatedUserId);
-            try {
-                await user_model_1.User.findByIdAndUpdate(authenticatedUserId, {
-                    isOnline: true,
-                    lastActive: new Date(),
-                });
-            }
-            catch (err) {
+            // Not awaited: the event handlers below must be registered straight
+            // away, or a "join-stream" sent right after connecting is dropped.
+            user_model_1.User.findByIdAndUpdate(authenticatedUserId, {
+                isOnline: true,
+                lastActive: new Date(),
+            }).catch(err => {
                 console.error(colors_1.default.red('Failed to mark user online:'), err);
-            }
+            });
         }
         // 1. Notification room registration (kept for backwards compatibility).
         // The client-sent id is ignored unless it matches the verified token.
@@ -163,11 +163,65 @@ const socket = (io) => {
                         cancelHostStreamEnd(streamId);
                     }
                 }
+                // Count each signed-in viewer once per show, however often they
+                // rejoin, so the host sees how many people have joined in total.
+                const joinerId = socket.userId;
+                if (stream &&
+                    joinerId &&
+                    mongoose_1.Types.ObjectId.isValid(joinerId) &&
+                    stream.sellerId.toString() !== joinerId) {
+                    try {
+                        await auction_model_1.LiveStream.updateOne({ _id: streamId, joinedUserIds: { $ne: joinerId } }, { $addToSet: { joinedUserIds: joinerId }, $inc: { totalJoined: 1 } });
+                    }
+                    catch (err) {
+                        console.error(colors_1.default.red('totalJoined update error:'), err === null || err === void 0 ? void 0 : err.message);
+                    }
+                }
                 await syncViewerCount(io, streamId);
                 socket.activeStreamId = streamId;
                 // Only trust the verified socket identity, never the client-sent userId
                 if (socket.userId) {
                     socket.streamUserId = socket.userId;
+                }
+                // Catch the newcomer up on the conversation: the last 50 comments.
+                try {
+                    const withChat = await auction_model_1.LiveStream.findById(streamId)
+                        .select({ chatMessages: { $slice: -50 } })
+                        .lean();
+                    const recent = (withChat === null || withChat === void 0 ? void 0 : withChat.chatMessages) || [];
+                    if (recent.length) {
+                        const ids = [...new Set(recent.map(m => { var _a; return (_a = m.userId) === null || _a === void 0 ? void 0 : _a.toString(); }).filter(Boolean))];
+                        const people = await user_model_1.User.find({ _id: { $in: ids } }).select('image photo').lean();
+                        const photo = new Map(people.map((p) => [p._id.toString(), p.image || p.photo || '']));
+                        const me = socket.userId;
+                        socket.emit('chat-history', {
+                            streamId,
+                            messages: recent.map(m => {
+                                var _a, _b, _c;
+                                return ({
+                                    messageId: (_a = m._id) === null || _a === void 0 ? void 0 : _a.toString(),
+                                    user: {
+                                        _id: ((_b = m.userId) === null || _b === void 0 ? void 0 : _b.toString()) || '',
+                                        name: m.user,
+                                        image: photo.get((_c = m.userId) === null || _c === void 0 ? void 0 : _c.toString()) || '',
+                                    },
+                                    message: m.message,
+                                    likes: (m.likedBy || []).length,
+                                    likedByMe: !!me && (m.likedBy || []).some((u) => u.toString() === me),
+                                    timestamp: m.timestamp,
+                                });
+                            }),
+                        });
+                    }
+                }
+                catch (err) {
+                    console.error(colors_1.default.red('chat-history error:'), err === null || err === void 0 ? void 0 : err.message);
+                }
+                // Tell this viewer whether they already liked the show (one like per user).
+                const uid = socket.userId;
+                if (stream && uid && mongoose_1.Types.ObjectId.isValid(uid)) {
+                    const liked = !!(await auction_model_1.LiveStream.exists({ _id: streamId, likedBy: uid }));
+                    socket.emit('stream-like-state', { streamId, liked, likesCount: stream.likesCount });
                 }
             }
         });
@@ -318,6 +372,7 @@ const socket = (io) => {
         });
         // 5. Live Reactions Count
         socket.on('stream-reaction', async (data) => {
+            var _a;
             const { streamId, reactionType } = data || {};
             if (!streamId || !mongoose_1.Types.ObjectId.isValid(streamId))
                 return;
@@ -328,17 +383,39 @@ const socket = (io) => {
             if (now - last < 500)
                 return;
             socket.lastReactionAt = now;
-            const count = Math.min(Math.max(Math.floor(Number(data.count) || 1), 1), 30);
+            const type = reactionType || 'heart';
+            const uid = socket.userId;
             try {
-                const stream = await auction_model_1.LiveStream.findOneAndUpdate({ _id: streamId, status: 'live' }, { $inc: { likesCount: count } }, { new: true, projection: { likesCount: 1 } });
-                if (!stream)
+                if (type === 'heart') {
+                    // A like counts once per signed-in user per show.
+                    if (!uid || !mongoose_1.Types.ObjectId.isValid(uid))
+                        return;
+                    const stream = await auction_model_1.LiveStream.findOneAndUpdate({ _id: streamId, status: 'live', likedBy: { $ne: uid } }, { $addToSet: { likedBy: uid }, $inc: { likesCount: 1 } }, { new: true, projection: { likesCount: 1 } });
+                    if (!stream) {
+                        // Already liked (or the show is over): just confirm the state.
+                        const current = await auction_model_1.LiveStream.findById(streamId).select('likesCount').lean();
+                        socket.emit('stream-like-state', {
+                            streamId,
+                            liked: true,
+                            likesCount: (_a = current === null || current === void 0 ? void 0 : current.likesCount) !== null && _a !== void 0 ? _a : 0,
+                        });
+                        return;
+                    }
+                    io.to(`stream:${streamId}`).emit('new-reaction', {
+                        streamId,
+                        reactionType: 'heart',
+                        count: 1,
+                        fromUserId: uid,
+                        likesCount: stream.likesCount,
+                    });
                     return;
+                }
+                // Other emoji reactions are just animations; they don't change the like count.
                 io.to(`stream:${streamId}`).emit('new-reaction', {
                     streamId,
-                    reactionType: reactionType || 'heart',
-                    count,
-                    fromUserId: socket.userId || null,
-                    likesCount: stream.likesCount,
+                    reactionType: type,
+                    count: 1,
+                    fromUserId: uid || null,
                 });
             }
             catch (err) {
@@ -434,12 +511,15 @@ const socket = (io) => {
                     return;
                 }
                 stream.status = 'ended';
+                stream.endedAt = new Date();
                 await stream.save();
                 // Broadcast stream closure to all clients in the room
                 io.to(`stream:${streamId}`).emit('stream-ended', {
                     streamId,
                     status: 'ended',
                 });
+                // Settle any auction still open in this show.
+                auction_service_1.AuctionServices.closeOpenAuctions({ streamId }).catch(err => console.error('Failed to close open auctions for ended stream:', err));
                 console.log(colors_1.default.red(`Live Stream ${streamId} terminated by host seller ${authenticatedSellerId}`));
             }
             catch (err) {

@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.OrderServices = exports.formatShipByDate = exports.addBusinessDays = exports.SHIP_WINDOW_BUSINESS_DAYS = void 0;
+exports.OrderServices = exports.notifySellerOfNewOrder = exports.formatShipByDate = exports.addBusinessDays = exports.SHIP_WINDOW_BUSINESS_DAYS = void 0;
 const http_status_codes_1 = require("http-status-codes");
 const ApiError_1 = __importDefault(require("../../../errors/ApiError"));
 const order_model_1 = require("./order.model");
@@ -19,6 +19,7 @@ const user_model_1 = require("../user/user.model");
 const notification_model_1 = require("../notification/notification.model");
 const notification_interface_1 = require("../notification/notification.interface");
 const marketplaceCharge_1 = require("../payment/marketplaceCharge");
+const tradeTransaction_1 = require("../trade/tradeTransaction");
 /** How long a seller has to hand the parcel over before the order auto-cancels. */
 exports.SHIP_WINDOW_BUSINESS_DAYS = 3;
 /** Adds business days (skipping Sat/Sun) to a date. */
@@ -129,11 +130,18 @@ const notifySellerOfNewOrder = async (order, productTitle, productImage, chatId)
         chatId: chatId || '',
     });
 };
+exports.notifySellerOfNewOrder = notifySellerOfNewOrder;
 const createOrder = async (payload) => {
     var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k;
     const product = await product_model_1.Product.findById(payload.productId);
     if (!product) {
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.NOT_FOUND, 'Product not found');
+    }
+    // A retry of an order that already went through must read as "already
+    // recorded" (409), not "out of stock", or the app tells a buyer who has
+    // their order that it failed.
+    if (payload.paymentIntentId && (await order_model_1.Order.exists({ paymentIntentId: payload.paymentIntentId }))) {
+        throw new ApiError_1.default(http_status_codes_1.StatusCodes.CONFLICT, 'This payment has already been used for another order.');
     }
     if (product.stock <= 0 || product.status === 'sold') {
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, 'Product is out of stock.');
@@ -239,9 +247,9 @@ const createOrder = async (payload) => {
             },
         ];
     }
-    const session = await order_model_1.Order.startSession();
-    session.startTransaction();
-    try {
+    // A standalone MongoDB (local development) has no transactions; there the
+    // writes run one by one and a lost race removes the order it just made.
+    const { order, chat } = await (0, tradeTransaction_1.runInTransaction)(async (session) => {
         const orders = await order_model_1.Order.create([payload], { session });
         const order = orders[0];
         if (payload.paymentIntentId) {
@@ -250,6 +258,8 @@ const createOrder = async (payload) => {
         // Atomic stock decrement: two buyers can't both take the last unit
         const reserved = await product_model_1.Product.findOneAndUpdate({ _id: product._id, stock: { $gt: 0 }, status: { $ne: 'sold' } }, { $inc: { stock: -1 } }, { new: true, session });
         if (!reserved) {
+            if (!session)
+                await order_model_1.Order.deleteOne({ _id: order._id });
             throw new ApiError_1.default(http_status_codes_1.StatusCodes.CONFLICT, 'Sorry, this item just sold out.');
         }
         if (reserved.stock <= 0) {
@@ -258,7 +268,7 @@ const createOrder = async (payload) => {
         // Use participants[] array — consistent with Chat model schema
         let chat = await chat_model_1.Chat.findOne({
             participants: { $all: [order.buyerId, order.sellerId] },
-        });
+        }).session(session || null);
         if (!chat) {
             const createdChats = await chat_model_1.Chat.create([{ participants: [order.buyerId, order.sellerId] }], { session });
             chat = createdChats[0];
@@ -282,21 +292,16 @@ const createOrder = async (payload) => {
                 },
             ], { session });
         }
-        await session.commitTransaction();
+        return { order, chat };
+    });
+    {
         // Tell the seller there is something to pack. Non-blocking: the order is
         // already committed and must not fail over a notification.
         const productImage = Array.isArray(product.images) && product.images.length > 0
             ? String(product.images[0])
             : '';
-        notifySellerOfNewOrder(order, product.title, productImage, (_k = chat === null || chat === void 0 ? void 0 : chat._id) === null || _k === void 0 ? void 0 : _k.toString()).catch(err => console.error('Failed to notify seller of new order:', err));
+        (0, exports.notifySellerOfNewOrder)(order, product.title, productImage, (_k = chat === null || chat === void 0 ? void 0 : chat._id) === null || _k === void 0 ? void 0 : _k.toString()).catch(err => console.error('Failed to notify seller of new order:', err));
         return order;
-    }
-    catch (error) {
-        await session.abortTransaction();
-        throw error;
-    }
-    finally {
-        session.endSession();
     }
 };
 const getOrdersForUser = async (userId, role) => {
