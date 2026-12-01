@@ -1,0 +1,65 @@
+name: Server check - seller status (read only)
+
+# Run by hand from the Actions tab. Prints one account's seller state
+# (roles, approval, seller application, saved Stripe status) and how many
+# approved sellers have no seller application at all, i.e. are let through the
+# selling gate without Stripe ("grandfathered"). Reads the database only.
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: 'Account email to inspect'
+        required: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read seller state on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          CHECK_EMAIL: ${{ github.event.inputs.email }}
+        with:
+          host: ${{ secrets.SERVER_HOST || '34.225.44.39' }}
+          username: ${{ secrets.SERVER_USER || 'ubuntu' }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: 22
+          envs: CHECK_EMAIL
+          script: |
+            set -e
+            cd /var/www/culturecardsllc-server
+            DATABASE_URL="$(grep -E '^DATABASE_URL=' .env | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r')" \
+            EXEMPT="$(grep -E '^STRIPE_EXEMPT_SELLER_EMAILS=' .env | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r')" \
+            node - <<'JS'
+            const { MongoClient } = require('mongodb')
+            ;(async () => {
+              const client = await MongoClient.connect(process.env.DATABASE_URL)
+              const db = client.db()
+              const email = String(process.env.CHECK_EMAIL || '').trim().toLowerCase()
+              const user = await db.collection('users').findOne(
+                { email },
+                { projection: { roles: 1, activeRole: 1, sellerVerified: 1, status: 1, stripeConnectedAccountId: 1, isStripeConnected: 1 } },
+              )
+              if (!user) {
+                console.log(`== no account for ${email}`)
+              } else {
+                const app = await db.collection('sellerapplications').findOne({ userId: user._id })
+                console.log(`== ${email}`)
+                console.log(`   roles=${(user.roles || []).join(',')} activeRole=${user.activeRole} sellerVerified=${user.sellerVerified} status=${user.status}`)
+                console.log(`   stripe exempt (env): ${(process.env.EXEMPT || '').toLowerCase().split(',').includes(email)}`)
+                if (!app) {
+                  console.log('   seller application: NONE' + (user.sellerVerified ? '  -> grandfathered: can sell WITHOUT Stripe' : ''))
+                } else {
+                  const s = app.stripe || {}
+                  console.log(`   seller application: status=${app.status} submittedAt=${app.submittedAt ? new Date(app.submittedAt).toISOString() : '-'}`)
+                  console.log(`   stripe: account=${s.accountId ? s.accountId.slice(0, 9) + '…' : 'none'} detailsSubmitted=${!!s.detailsSubmitted} charges=${!!s.chargesEnabled} payouts=${!!s.payoutsEnabled} currentlyDue=${(s.currentlyDue || []).length}`)
+                }
+              }
+              const verified = await db.collection('users').find({ sellerVerified: true }, { projection: { email: 1 } }).toArray()
+              const withApp = new Set((await db.collection('sellerapplications').find({}, { projection: { userId: 1 } }).toArray()).map(a => String(a.userId)))
+              const grandfathered = verified.filter(u => !withApp.has(String(u._id)))
+              console.log(`== approved sellers: ${verified.length}; without a seller application (sell without Stripe): ${grandfathered.length}`)
+              for (const u of grandfathered) console.log(`   - ${u.email}`)
+              await client.close()
+            })().catch(e => { console.error('check failed:', e.message); process.exit(1) })
+            JS
