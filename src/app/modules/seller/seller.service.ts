@@ -189,12 +189,20 @@ const syncApplicationWithStripe = async (
     }
     application.stripe = StripeConnectService.mapAccountToState(account)
 
-    // Stripe form finished -> hand over to the ARIES admin queue.
+    // Stripe form finished -> hand over to the ARIES admin queue. A seller
+    // ARIES already approved before applications existed goes straight back
+    // to approved: their ARIES review is done, only Stripe was missing.
     if (
       application.stripe.detailsSubmitted &&
       application.status === 'stripe_pending'
     ) {
-      application.status = 'pending_approval'
+      const owner = await User.findById(application.userId).select('sellerVerified')
+      if (owner?.sellerVerified) {
+        application.status = 'approved'
+        application.reviewedAt = application.reviewedAt || new Date()
+      } else {
+        application.status = 'pending_approval'
+      }
     }
 
     await application.save()
@@ -652,13 +660,11 @@ const assertSellerCanSell = async (userId: string | Types.ObjectId): Promise<voi
 
   const application = await SellerApplication.findOne({ userId })
 
-  // Grandfathering. Sellers approved before Connect existed have no
-  // application at all, and blocking them the moment this ships would take
-  // every existing seller off the platform. They keep working until they are
-  // migrated; anyone who has started an application is held to the full rule.
-  if (!application) return
-
-  if (!application.stripe?.accountId) {
+  // No grandfathering: sellers approved before Connect existed (no
+  // application) must set up Stripe too. Their items could not be bought
+  // anyway. The app sends them to the application, which opens Stripe, and
+  // they are re-approved automatically once Stripe has their details.
+  if (!application?.stripe?.accountId) {
     throw new ApiError(
       StatusCodes.FORBIDDEN,
       'Connect your Stripe account before listing items or going live.',
