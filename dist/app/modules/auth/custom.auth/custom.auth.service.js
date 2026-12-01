@@ -166,9 +166,14 @@ const adminLogin = async (payload) => {
     if (!isPasswordMatch) {
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.UNAUTHORIZED, 'Please try again with correct credentials.');
     }
+    // The dashboard always signs in as the admin role, even when the same
+    // account also buys or sells in the app (its activeRole may be seller).
+    const dashboardRole = isUserExist.roles.includes(user_1.USER_ROLES.SUPER_ADMIN)
+        ? user_1.USER_ROLES.SUPER_ADMIN
+        : user_1.USER_ROLES.ADMIN;
     //tokens
-    const tokens = auth_helper_1.AuthHelper.createToken(isUserExist._id, isUserExist.activeRole, isUserExist.name, isUserExist.email);
-    return (0, common_1.authResponse)(http_status_codes_1.StatusCodes.OK, `Welcome back ${isUserExist.name}`, isUserExist.activeRole, tokens.accessToken, tokens.refreshToken);
+    const tokens = auth_helper_1.AuthHelper.createToken(isUserExist._id, dashboardRole, isUserExist.name, isUserExist.email);
+    return (0, common_1.authResponse)(http_status_codes_1.StatusCodes.OK, `Welcome back ${isUserExist.name}`, dashboardRole, tokens.accessToken, tokens.refreshToken);
 };
 const forgetPassword = async (email, phone) => {
     const query = email ? { email: email.toLowerCase().trim() } : { phone: phone };

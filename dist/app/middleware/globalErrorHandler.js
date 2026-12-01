@@ -3,7 +3,6 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-const config_1 = __importDefault(require("../../config"));
 const zod_1 = require("zod");
 const handleZodError_1 = __importDefault(require("../../errors/handleZodError"));
 const handleCastError_1 = __importDefault(require("../../errors/handleCastError"));
@@ -62,7 +61,10 @@ const globalErrorHandler = (error, req, res, _next) => {
         success: false,
         message,
         errorMessages,
-        stack: config_1.default.node_env === 'production' ? undefined : error === null || error === void 0 ? void 0 : error.stack,
+        // Opt-in only (SHOW_ERROR_STACK=true on a developer's machine). Prod runs
+        // with NODE_ENV=development, so keying this on NODE_ENV leaked server file
+        // paths in every error response. Stacks are still in the server logs.
+        stack: process.env.SHOW_ERROR_STACK === 'true' ? error === null || error === void 0 ? void 0 : error.stack : undefined,
     });
 };
 exports.default = globalErrorHandler;

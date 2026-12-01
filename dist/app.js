@@ -23,6 +23,10 @@ const swagger_1 = __importDefault(require("./utils/swagger"));
 const deeplink_route_1 = require("./app/modules/deeplink/deeplink.route");
 const legal_route_1 = require("./app/modules/public/legal.route");
 const app = (0, express_1.default)();
+// The API sits behind nginx on the same machine, which sets X-Forwarded-For
+// and X-Forwarded-Proto. Trust that one hop so the rate limiter counts real
+// client IPs (not nginx's) and secure cookies work over HTTPS.
+app.set('trust proxy', 1);
 // ✅ CORS MUST be first — before helmet, session, passport, everything
 // This ensures preflight OPTIONS requests get correct headers
 app.use((0, cors_1.default)({

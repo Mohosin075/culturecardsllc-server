@@ -76,7 +76,9 @@ const verifyAccount = (0, catchAsync_1.default)(async (req, res) => {
     });
 });
 const getRefreshToken = (0, catchAsync_1.default)(async (req, res) => {
-    const { refreshToken } = req.cookies;
+    var _a, _b;
+    // The mobile app sends it in the body; the web dashboard uses the cookie.
+    const refreshToken = ((_a = req.body) === null || _a === void 0 ? void 0 : _a.refreshToken) || ((_b = req.cookies) === null || _b === void 0 ? void 0 : _b.refreshToken);
     const result = await custom_auth_service_1.CustomAuthServices.getRefreshToken(refreshToken);
     (0, sendResponse_1.default)(res, {
         statusCode: http_status_codes_1.StatusCodes.OK,

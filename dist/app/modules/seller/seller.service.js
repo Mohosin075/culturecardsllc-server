@@ -92,8 +92,19 @@ const humanizeRequirement = (requirement) => {
         .replace(/^\w/, c => c.toUpperCase());
 };
 const dedupe = (values) => Array.from(new Set(values));
+/**
+ * Store review accounts (config.seller.stripeExemptSellerEmails) may sell once
+ * ARIES approves them, without finishing Stripe onboarding.
+ */
+const isStripeExemptSeller = async (userId) => {
+    const exempt = config_1.default.seller.stripeExemptSellerEmails;
+    if (!exempt.length)
+        return false;
+    const user = await user_model_1.User.findById(userId).select('email').lean();
+    return Boolean((user === null || user === void 0 ? void 0 : user.email) && exempt.includes(user.email.toLowerCase()));
+};
 /** Collapse an application document into the state the clients consume. */
-const buildOnboardingState = (application) => {
+const buildOnboardingState = (application, stripeExempt = false) => {
     if (!application) {
         return {
             hasApplied: false,
@@ -119,7 +130,8 @@ const buildOnboardingState = (application) => {
         stripePayoutReady,
         adminApproved,
         canSell: adminApproved &&
-            (!config_1.default.seller.requireStripeOnboarding ||
+            (stripeExempt ||
+                !config_1.default.seller.requireStripeOnboarding ||
                 (Boolean(stripe.detailsSubmitted) && stripePayoutReady)),
         stripe,
         rejectionReason: application.rejectionReason,
@@ -287,7 +299,7 @@ const getMyOnboardingState = async (user, options = {}) => {
     if (application && options.refresh !== false) {
         application = (await syncApplicationWithStripe(application));
     }
-    return buildOnboardingState(application);
+    return buildOnboardingState(application, await isStripeExemptSeller(user.userId));
 };
 /** Called by the `account.updated` webhook. */
 const syncByAccountId = async (accountId) => {
@@ -387,7 +399,9 @@ const approveApplication = async (userId, adminId) => {
     if (!user)
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.NOT_FOUND, 'User not found');
     await syncApplicationWithStripe(application);
+    const stripeExempt = await isStripeExemptSeller(userId);
     if (!restoringAccess &&
+        !stripeExempt &&
         config_1.default.seller.requireStripeOnboarding &&
         !((_a = application.stripe) === null || _a === void 0 ? void 0 : _a.detailsSubmitted)) {
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.BAD_REQUEST, 'This seller has not finished Stripe onboarding yet, so they cannot be approved.');
@@ -408,7 +422,7 @@ const approveApplication = async (userId, adminId) => {
     user.activeRole = user_1.USER_ROLES.SELLER;
     await user.save();
     server_1.io === null || server_1.io === void 0 ? void 0 : server_1.io.to(userId).emit('seller-onboarding-updated');
-    return buildOnboardingState(application);
+    return buildOnboardingState(application, stripeExempt);
 };
 const removeSellerAccess = async (userId, adminId, reason) => {
     if (!mongoose_1.Types.ObjectId.isValid(userId)) {
@@ -476,6 +490,8 @@ const assertSellerCanSell = async (userId) => {
         throw new ApiError_1.default(http_status_codes_1.StatusCodes.FORBIDDEN, 'Your seller application is still under review by ARIES.');
     }
     if (!config_1.default.seller.requireStripeOnboarding)
+        return;
+    if (await isStripeExemptSeller(userId))
         return;
     const application = await seller_model_1.SellerApplication.findOne({ userId });
     // Grandfathering. Sellers approved before Connect existed have no

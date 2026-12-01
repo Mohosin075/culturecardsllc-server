@@ -1,0 +1,48 @@
+name: Server setup - review seller Stripe exemption
+
+# Run by hand from the Actions tab. "on" lets review.seller@areisco.com list
+# items and go live after ARIES approval without finishing Stripe onboarding
+# (store reviewers cannot give Stripe a real identity or bank). Its items still
+# cannot be bought. "off" removes the exemption. Backs up .env and reloads the API.
+on:
+  workflow_dispatch:
+    inputs:
+      exemption:
+        description: 'Stripe exemption for review.seller@areisco.com'
+        type: choice
+        options: ['on', 'off']
+        default: 'on'
+
+jobs:
+  exemption:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set STRIPE_EXEMPT_SELLER_EMAILS on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          EXEMPTION: ${{ github.event.inputs.exemption }}
+        with:
+          host: ${{ secrets.SERVER_HOST || '34.225.44.39' }}
+          username: ${{ secrets.SERVER_USER || 'ubuntu' }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: 22
+          envs: EXEMPTION
+          script: |
+            set -e
+            cd /var/www/culturecardsllc-server
+            case "$EXEMPTION" in on|off) ;; *) echo "Unexpected value. Nothing changed."; exit 1 ;; esac
+            grep -q stripeExemptSellerEmails dist/config/index.js || { echo "The exemption code is not deployed yet; wait for the deploy to finish. Nothing changed."; exit 1; }
+            backup=".env.bak-$(date +%Y%m%d-%H%M%S)"
+            cp -p .env "$backup"
+            echo "== backup saved: $backup"
+            grep -v '^STRIPE_EXEMPT_SELLER_EMAILS=' .env > .env.tmp || true
+            if [ "$EXEMPTION" = on ]; then
+              printf 'STRIPE_EXEMPT_SELLER_EMAILS=%s\n' 'review.seller@areisco.com' >> .env.tmp
+            fi
+            cat .env.tmp > .env
+            rm -f .env.tmp
+            echo "== STRIPE_EXEMPT_SELLER_EMAILS=$(grep '^STRIPE_EXEMPT_SELLER_EMAILS=' .env | cut -d= -f2 || true)"
+            pm2 reload culturecards-api --update-env
+            pm2 save
+            sleep 6
+            echo "== API health: $(curl -s -o /dev/null -w '%{http_code}' https://api.areisco.com/api/v1/category/popular-categories || echo unreachable)"

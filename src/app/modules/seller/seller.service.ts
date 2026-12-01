@@ -107,9 +107,23 @@ const humanizeRequirement = (requirement: string): string => {
 
 const dedupe = (values: string[]): string[] => Array.from(new Set(values))
 
+/**
+ * Store review accounts (config.seller.stripeExemptSellerEmails) may sell once
+ * ARIES approves them, without finishing Stripe onboarding.
+ */
+const isStripeExemptSeller = async (
+  userId: string | Types.ObjectId,
+): Promise<boolean> => {
+  const exempt = config.seller.stripeExemptSellerEmails
+  if (!exempt.length) return false
+  const user = await User.findById(userId).select('email').lean()
+  return Boolean(user?.email && exempt.includes(user.email.toLowerCase()))
+}
+
 /** Collapse an application document into the state the clients consume. */
 const buildOnboardingState = (
   application: ISellerApplication | null,
+  stripeExempt = false,
 ): ISellerOnboardingState => {
   if (!application) {
     return {
@@ -140,7 +154,8 @@ const buildOnboardingState = (
     adminApproved,
     canSell:
       adminApproved &&
-      (!config.seller.requireStripeOnboarding ||
+      (stripeExempt ||
+        !config.seller.requireStripeOnboarding ||
         (Boolean(stripe.detailsSubmitted) && stripePayoutReady)),
     stripe,
     rejectionReason: application.rejectionReason,
@@ -375,7 +390,10 @@ const getMyOnboardingState = async (
     application = (await syncApplicationWithStripe(application as any)) as any
   }
 
-  return buildOnboardingState(application)
+  return buildOnboardingState(
+    application,
+    await isStripeExemptSeller(user.userId),
+  )
 }
 
 /** Called by the `account.updated` webhook. */
@@ -496,8 +514,10 @@ const approveApplication = async (
 
   await syncApplicationWithStripe(application as any)
 
+  const stripeExempt = await isStripeExemptSeller(userId)
   if (
     !restoringAccess &&
+    !stripeExempt &&
     config.seller.requireStripeOnboarding &&
     !application.stripe?.detailsSubmitted
   ) {
@@ -525,7 +545,7 @@ const approveApplication = async (
   await user.save()
   io?.to(userId).emit('seller-onboarding-updated')
 
-  return buildOnboardingState(application)
+  return buildOnboardingState(application, stripeExempt)
 }
 
 const removeSellerAccess = async (userId: string, adminId: string, reason: string) => {
@@ -628,6 +648,7 @@ const assertSellerCanSell = async (userId: string | Types.ObjectId): Promise<voi
   }
 
   if (!config.seller.requireStripeOnboarding) return
+  if (await isStripeExemptSeller(userId)) return
 
   const application = await SellerApplication.findOne({ userId })
 

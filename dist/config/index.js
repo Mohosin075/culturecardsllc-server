@@ -141,6 +141,16 @@ exports.default = {
          */
         requireStripeOnboarding: (process.env.REQUIRE_STRIPE_ONBOARDING || 'true').toLowerCase() !==
             'false',
+        /**
+         * Accounts that may sell after ARIES approval without finishing Stripe
+         * onboarding: the App Store / Play review accounts, which cannot give
+         * Stripe a real identity or bank. Comma-separated emails. Their items
+         * still cannot be bought (no connected account to take the money).
+         */
+        stripeExemptSellerEmails: (process.env.STRIPE_EXEMPT_SELLER_EMAILS || '')
+            .split(',')
+            .map(email => email.trim().toLowerCase())
+            .filter(Boolean),
     },
     email: {
         from: process.env.EMAIL_FROM,
