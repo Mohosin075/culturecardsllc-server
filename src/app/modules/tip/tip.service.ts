@@ -10,13 +10,25 @@ import { Tip } from './tip.model'
 import { ITip } from './tip.interface'
 import { io } from '../../../server'
 import { sendPushNotification } from '../../../helpers/pushnotificationHelper'
+import {
+  clonePaymentMethodToConnectedAccount,
+  findPayableConnectedAccount,
+  getOrCreateConnectedCustomer,
+  retrievePaymentIntentAnywhere,
+} from '../payment/marketplaceCharge'
 
 const STRIPE_PERCENT_FEE = 0.029
 const STRIPE_FIXED_FEE_CENTS = 30
+const EPHEMERAL_KEY_API_VERSION = '2024-06-20'
 
 /**
  * No platform fee on tips (0%). The tipper covers the Stripe card processing
  * fee (2.9% + $0.30 gross-up) so the seller retains 100% of the tip amount.
+ *
+ * Tips are **direct charges on the seller's connected account**, like sales:
+ * the money lands in the seller's Stripe balance and is paid out to them, with
+ * no application fee. (They used to be platform charges, which left every tip
+ * on the ARIES account with no way to reach the seller.)
  */
 const calculateTipFees = (rawAmount: number) => {
   const tipAmountCents = Math.round(rawAmount * 100)
@@ -37,29 +49,16 @@ const calculateTipFees = (rawAmount: number) => {
   }
 }
 
-const getOrCreateStripeCustomer = async (userData: any): Promise<string> => {
-  let customerId = userData.stripeCustomerId
-  if (customerId) {
-    try {
-      await stripe.customers.retrieve(customerId)
-    } catch (err: any) {
-      if (err.raw?.type === 'invalid_request_error' || err.message?.includes('No such customer')) {
-        customerId = undefined
-      } else {
-        throw err
-      }
-    }
+/** The seller's connected account, or a readable error if it cannot take tips. */
+const requireTippableAccount = async (sellerId: string): Promise<string> => {
+  const accountId = await findPayableConnectedAccount(sellerId)
+  if (!accountId) {
+    throw new ApiError(
+      StatusCodes.BAD_REQUEST,
+      "This host can't receive tips yet because their payout account isn't set up.",
+    )
   }
-  if (!customerId) {
-    const customer = await stripe.customers.create({
-      email: userData.email,
-      name: userData.fullName || userData.name || undefined,
-      metadata: { userId: userData._id.toString() },
-    })
-    customerId = customer.id
-    await User.findByIdAndUpdate(userData._id, { stripeCustomerId: customerId })
-  }
-  return customerId
+  return accountId
 }
 
 /**
@@ -97,33 +96,54 @@ const createTipIntent = async (
   const senderName = sender.fullName || sender.name || 'A Supporter'
   const senderImage = sender.profile || (sender as any).image || (sender as any).photo || ''
 
-  const customerId = await getOrCreateStripeCustomer(sender)
+  const stripeAccountId = await requireTippableAccount(sellerId.toString())
+  const customerId = await getOrCreateConnectedCustomer(
+    user.userId,
+    stripeAccountId,
+  )
   const fees = calculateTipFees(amount)
+
+  const metadata = {
+    type: 'live_stream_tip',
+    streamId,
+    senderId: user.userId,
+    sellerId: sellerId.toString(),
+    message: message || '',
+    tipAmount: fees.tipAmount.toFixed(2),
+    processingFee: fees.processingFee.toFixed(2),
+    platformFee: '0.00',
+    totalCharged: fees.totalCharged.toFixed(2),
+    sellerNetAmount: fees.sellerNetAmount.toFixed(2),
+  }
 
   // A. 1-Tap Saved Card Charge (user pays tip + Stripe processing fee; 0% platform fee)
   if (paymentMethodId) {
     try {
-      const intent = await stripe.paymentIntents.create({
-        amount: fees.totalChargeCents,
-        currency: 'usd',
-        customer: customerId,
-        payment_method: paymentMethodId,
-        off_session: true,
-        confirm: true,
-        description: `Tip for Live Show: ${stream.title}`,
-        metadata: {
-          type: 'live_stream_tip',
-          streamId,
-          senderId: user.userId,
-          sellerId: sellerId.toString(),
-          message: message || '',
-          tipAmount: fees.tipAmount.toFixed(2),
-          processingFee: fees.processingFee.toFixed(2),
-          platformFee: '0.00',
-          totalCharged: fees.totalCharged.toFixed(2),
-          sellerNetAmount: fees.sellerNetAmount.toFixed(2),
-        },
+      // The card is saved on the platform customer; a direct charge needs a
+      // copy of it on the seller's account.
+      if (!sender.stripeCustomerId) {
+        throw new Error('No saved card found. Please add a card and try again.')
+      }
+      const connectedPaymentMethodId = await clonePaymentMethodToConnectedAccount({
+        platformCustomerId: sender.stripeCustomerId,
+        paymentMethodId,
+        connectedAccountId: stripeAccountId,
+        connectedCustomerId: customerId,
       })
+
+      const intent = await stripe.paymentIntents.create(
+        {
+          amount: fees.totalChargeCents,
+          currency: 'usd',
+          customer: customerId,
+          payment_method: connectedPaymentMethodId,
+          off_session: true,
+          confirm: true,
+          description: `Tip for Live Show: ${stream.title}`,
+          metadata,
+        },
+        { stripeAccount: stripeAccountId },
+      )
 
       if (intent.status === 'succeeded') {
         const tipRecord = await Tip.create({
@@ -137,6 +157,7 @@ const createTipIntent = async (
           sellerNetAmount: fees.sellerNetAmount,
           currency: 'USD',
           paymentIntentId: intent.id,
+          stripeAccountId,
           status: 'succeeded',
           senderName,
           senderImage,
@@ -168,6 +189,7 @@ const createTipIntent = async (
           status: intent.status,
           paymentIntentId: intent.id,
           clientSecret: intent.client_secret,
+          stripeAccountId,
           amount: fees.tipAmount,
           processingFee: fees.processingFee,
           platformFee: 0,
@@ -183,28 +205,20 @@ const createTipIntent = async (
   // B. PaymentSheet / New Card Intent
   const ephemeralKey = await stripe.ephemeralKeys.create(
     { customer: customerId },
-    { apiVersion: '2024-06-20' },
+    { apiVersion: EPHEMERAL_KEY_API_VERSION, stripeAccount: stripeAccountId },
   )
 
-  const paymentIntent = await stripe.paymentIntents.create({
-    amount: fees.totalChargeCents,
-    currency: 'usd',
-    customer: customerId,
-    payment_method_types: ['card'],
-    description: `Tip for Live Show: ${stream.title}`,
-    metadata: {
-      type: 'live_stream_tip',
-      streamId,
-      senderId: user.userId,
-      sellerId: sellerId.toString(),
-      message: message || '',
-      tipAmount: fees.tipAmount.toFixed(2),
-      processingFee: fees.processingFee.toFixed(2),
-      platformFee: '0.00',
-      totalCharged: fees.totalCharged.toFixed(2),
-      sellerNetAmount: fees.sellerNetAmount.toFixed(2),
+  const paymentIntent = await stripe.paymentIntents.create(
+    {
+      amount: fees.totalChargeCents,
+      currency: 'usd',
+      customer: customerId,
+      payment_method_types: ['card'],
+      description: `Tip for Live Show: ${stream.title}`,
+      metadata,
     },
-  })
+    { stripeAccount: stripeAccountId },
+  )
 
   return {
     status: 'requires_payment_method',
@@ -212,6 +226,8 @@ const createTipIntent = async (
     paymentIntentId: paymentIntent.id,
     ephemeralKey: ephemeralKey.secret,
     customerId,
+    /** The mobile Stripe SDK must be pointed at this account. */
+    stripeAccountId,
     amount: fees.tipAmount,
     processingFee: fees.processingFee,
     platformFee: 0,
@@ -240,17 +256,32 @@ const confirmTip = async (
     return existingTip
   }
 
-  const intent = await stripe.paymentIntents.retrieve(paymentIntentId)
+  const stream = await LiveStream.findById(streamId)
+  if (!stream) {
+    throw new ApiError(StatusCodes.NOT_FOUND, 'Live stream not found.')
+  }
+
+  // The intent lives on the seller's account; older tips on the platform.
+  const found = await retrievePaymentIntentAnywhere(
+    paymentIntentId,
+    stream.sellerId.toString(),
+  )
+  const intent = found?.intent
+  if (!intent) {
+    throw new ApiError(StatusCodes.NOT_FOUND, 'Payment not found.')
+  }
+  if (
+    intent.metadata?.type !== 'live_stream_tip' ||
+    intent.metadata?.streamId !== String(streamId) ||
+    intent.metadata?.senderId !== String(user.userId)
+  ) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, 'This payment is not a tip for this show.')
+  }
   if (intent.status !== 'succeeded') {
     throw new ApiError(
       StatusCodes.BAD_REQUEST,
       `Payment is not complete (Stripe status: ${intent.status}).`,
     )
-  }
-
-  const stream = await LiveStream.findById(streamId)
-  if (!stream) {
-    throw new ApiError(StatusCodes.NOT_FOUND, 'Live stream not found.')
   }
 
   const sender = await User.findById(user.userId)
@@ -281,6 +312,7 @@ const confirmTip = async (
       sellerNetAmount: tipAmount,
       currency: 'USD',
       paymentIntentId,
+      stripeAccountId: found?.stripeAccountId || undefined,
       status: 'succeeded',
       senderName,
       senderImage,

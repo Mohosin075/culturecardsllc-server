@@ -12,6 +12,8 @@ export type ITip = {
   sellerNetAmount: number
   currency: string
   paymentIntentId: string
+  /** Seller's connected account the tip was charged on (direct charge). */
+  stripeAccountId?: string
   status: 'pending' | 'succeeded' | 'failed'
   senderName: string
   senderImage?: string

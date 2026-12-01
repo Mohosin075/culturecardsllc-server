@@ -50,6 +50,7 @@ const tipSchema = new Schema<ITip, TipModel>(
       type: String,
       default: 'USD',
     },
+    stripeAccountId: { type: String },
     paymentIntentId: {
       type: String,
       required: true,
