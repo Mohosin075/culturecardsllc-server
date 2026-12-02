@@ -88,10 +88,12 @@ router.get(
 )
 
 // Removed missing ProfessionalProfileController stripe connect routes
+// The full user list (names, emails) is for the admin console only. Apps
+// read one person at a time through GET /users/:userId.
 router
   .route('/')
   .get(
-    auth(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN, USER_ROLES.SELLER),
+    auth(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
     UserController.getAllUsers,
   )
 

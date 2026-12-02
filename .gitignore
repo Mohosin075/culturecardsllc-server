@@ -1,11 +1,8 @@
-.env
-.env.*
 node_modules
 /logs
 # /uploads
 *~
 *.ts~
-.vscode/
 .vercel
 
 firebase-service-account.json
@@ -15,3 +12,4 @@ dist
 
 # Server-side data backups written by maintenance scripts
 backups/
+config.bat
