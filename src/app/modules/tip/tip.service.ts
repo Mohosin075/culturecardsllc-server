@@ -28,7 +28,7 @@ const EPHEMERAL_KEY_API_VERSION = '2024-06-20'
  * Tips are **direct charges on the seller's connected account**, like sales:
  * the money lands in the seller's Stripe balance and is paid out to them, with
  * no application fee. (They used to be platform charges, which left every tip
- * on the ARIES account with no way to reach the seller.)
+ * on the AREIS account with no way to reach the seller.)
  */
 const calculateTipFees = (rawAmount: number) => {
   const tipAmountCents = Math.round(rawAmount * 100)

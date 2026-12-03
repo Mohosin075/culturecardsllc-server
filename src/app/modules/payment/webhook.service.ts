@@ -19,7 +19,7 @@ import { notifySellerOfNewOrder } from '../order/order.service'
 import { NotificationType } from '../notification/notification.interface'
 import { notifyUser } from '../notification/notify'
 
-/** ARIES's application fee on a Stripe payment intent, in dollars. */
+/** AREIS's application fee on a Stripe payment intent, in dollars. */
 const platformFeeOf = (paymentIntent: unknown): number => {
   const cents = (paymentIntent as { application_fee_amount?: number | null } | null)
     ?.application_fee_amount
@@ -331,7 +331,7 @@ const handleCheckoutSessionCompleted = async (
       await emailHelper.sendEmail({
         to: payment.userEmail,
         subject: 'Payment Successful ✅',
-        html: `<p>Your payment was processed successfully. Thank you for using CultureCards!</p>`,
+        html: `<p>Your payment was processed successfully. Thank you for using AREIS!</p>`,
       })
     } catch (error) {
       await mongoSession.abortTransaction()

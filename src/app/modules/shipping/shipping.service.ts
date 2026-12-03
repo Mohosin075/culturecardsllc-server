@@ -505,7 +505,7 @@ const buyLabelForOrder = async (
 }
 
 /**
- * Voids an unused label so ARIES gets the postage back, for example when the
+ * Voids an unused label so AREIS gets the postage back, for example when the
  * seller picked the wrong package. Every order sharing that label (a show's
  * bundle) loses it too, and the seller can buy a fresh one afterwards.
  */
@@ -657,7 +657,7 @@ const handleTrackingWebhook = async (
   const update = getShippingProvider().parseTrackingWebhook(rawBody, headers, query)
   if (!update) return
   await applyTrackingUpdate(update)
-  // Trade labels (participant ↔ ARIES). Imported lazily: the trade module
+  // Trade labels (participant ↔ AREIS). Imported lazily: the trade module
   // imports this one.
   const { TradeFulfillment } = await import('../trade/tradeFulfillment.service')
   await TradeFulfillment.applyTrackingUpdate(update)

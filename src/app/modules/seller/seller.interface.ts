@@ -6,7 +6,7 @@ import { Model, Types } from 'mongoose'
  * The client's flow (Areis/Stripe doc, sections 1-5):
  *   1. apply            -> `stripe_pending`
  *   2. Stripe onboarding
- *   3. back to ARIES    -> `pending_approval`
+ *   3. back to AREIS    -> `pending_approval`
  *   4. admin reviews    -> `approved` | `rejected`
  *   5. activation needs `approved` AND Stripe payout eligibility
  */
@@ -76,7 +76,7 @@ export type ISellerOnboardingState = {
   stripeOnboardingComplete: boolean
   /** Step 2b — Stripe will actually let the seller charge and be paid out. */
   stripePayoutReady: boolean
-  /** Step 3 — an ARIES admin approved the application. */
+  /** Step 3 — an AREIS admin approved the application. */
   adminApproved: boolean
   /** Step 4 — both gates are open, the seller may list and go live. */
   canSell: boolean

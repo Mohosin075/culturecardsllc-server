@@ -6,9 +6,9 @@ const options: swaggerJsdoc.Options = {
   definition: {
     openapi: '3.0.0',
     info: {
-      title: 'Aries API Documentation',
+      title: 'AREIS API Documentation',
       version: '1.0.0',
-      description: 'API documentation for Aries backend',
+      description: 'API documentation for AREIS backend',
     },
     servers: [
       {

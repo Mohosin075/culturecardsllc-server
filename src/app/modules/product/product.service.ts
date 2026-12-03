@@ -44,7 +44,7 @@ const createProduct = async (payload: Partial<IProduct>): Promise<IProduct> => {
     // who was never approved to take money.
     stripSaleFields(payload)
   } else {
-    // Seller activation (client spec, section 5): ARIES approval *and*
+    // Seller activation (client spec, section 5): AREIS approval *and*
     // Stripe payout eligibility are both required before anything is listed
     // for sale.
     await SellerServices.assertSellerCanSell(seller._id)
@@ -191,7 +191,7 @@ const getAllProducts = async (
 
   const [rawProducts, total] = await Promise.all([
     Product.find(query)
-      .populate('sellerId', 'name fullName email image photo')
+      .populate('sellerId', 'name fullName username email image photo')
       .sort(sortConditions)
       .skip(skip)
       .limit(limit)

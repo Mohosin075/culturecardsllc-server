@@ -80,7 +80,7 @@ export default {
     shippoWebhookSecret: process.env.SHIPPO_WEBHOOK_SECRET,
     /**
      * Shippo refuses a label whose sender has no email, and sellers' ship-from
-     * addresses have none, so ARIES's own address stands in. It also keeps
+     * addresses have none, so AREIS's own address stands in. It also keeps
      * sellers' and buyers' personal emails off the carrier's records.
      */
     contactEmail:
@@ -92,8 +92,8 @@ export default {
      * phone are still to be confirmed, so both come from the env.
      */
     hubAddress: {
-      name: process.env.ARIES_HUB_NAME || 'ARIES Authentication',
-      company: process.env.ARIES_HUB_COMPANY || 'ARIES',
+      name: process.env.ARIES_HUB_NAME || 'AREIS Authentication',
+      company: process.env.ARIES_HUB_COMPANY || 'AREIS',
       street1: process.env.ARIES_HUB_STREET1 || 'PO Box 770667',
       street2: process.env.ARIES_HUB_STREET2 || undefined,
       city: process.env.ARIES_HUB_CITY || 'Orlando',
@@ -140,7 +140,7 @@ export default {
       process.env.SELLER_ONBOARDING_DEEP_LINK ||
       'culturecards://seller/onboarding',
     /**
-     * Section 5 of the client's spec: a seller must clear BOTH the ARIES
+     * Section 5 of the client's spec: a seller must clear BOTH the AREIS
      * approval and Stripe's payout requirements before they can list or go
      * live. Set to 'false' only as a migration escape hatch for sellers who
      * were approved before Connect existed.
@@ -149,7 +149,7 @@ export default {
       (process.env.REQUIRE_STRIPE_ONBOARDING || 'true').toLowerCase() !==
       'false',
     /**
-     * Accounts that may sell after ARIES approval without finishing Stripe
+     * Accounts that may sell after AREIS approval without finishing Stripe
      * onboarding: the App Store / Play review accounts, which cannot give
      * Stripe a real identity or bank. Comma-separated emails. Their items
      * still cannot be bought (no connected account to take the money).

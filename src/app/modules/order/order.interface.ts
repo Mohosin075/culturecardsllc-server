@@ -17,7 +17,7 @@ export type IOrderShipment = {
   rateId: string
   carrier: string
   service: string
-  /** Dollars ARIES paid for the label. */
+  /** Dollars AREIS paid for the label. */
   labelCost: number
   trackerId?: string
   /** Last status the carrier reported. */

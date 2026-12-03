@@ -148,10 +148,10 @@ app.get('/', (req: Request, res: Response) => {
   sendResponse(res, {
     statusCode: StatusCodes.OK,
     success: true,
-    message: 'Welcome to the Aries API CI/CD',
+    message: 'Welcome to the AREIS API CI/CD',
     data: {
       timestamp: new Date().toISOString(),
-      projectName: 'Aries',
+      projectName: 'AREIS',
       version: '1.0.0',
     },
   })

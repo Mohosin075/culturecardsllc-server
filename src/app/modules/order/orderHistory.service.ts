@@ -11,7 +11,7 @@ import { StripeConnectService } from '../seller/stripeConnect.service'
  * Sales and purchase history.
  *
  * Every number here is worked out on the server from what was stored when the
- * money moved: the order's `amountDetails` and the ARIES fee recorded on the
+ * money moved: the order's `amountDetails` and the AREIS fee recorded on the
  * Payment (`metadata.platformFeeCents`). When an older order has no fee on
  * record, the fee is recomputed from the item price at the current sale rate,
  * which is what Stripe was told to take at the time unless an admin has since
@@ -40,7 +40,7 @@ export type HistoryRow = {
   taxes: number
   /** What the buyer paid in total. */
   totalPaid: number
-  /** Seller rows only: ARIES's cut. */
+  /** Seller rows only: AREIS's cut. */
   ariesFee?: number
   /** Seller rows only: what the seller keeps (0 once refunded). */
   net?: number
@@ -62,7 +62,7 @@ const startOfMonth = (): Date => {
 }
 
 const displayName = (user: any): string =>
-  user?.userName || user?.fullName || user?.name || 'ARIES user'
+  user?.userName || user?.fullName || user?.name || 'AREIS user'
 
 const firstImage = (product: any): string => {
   const images = product?.images
@@ -79,7 +79,7 @@ const orderStatus = (order: any): HistoryStatus => {
   return 'paid'
 }
 
-/** ARIES fee in dollars for each order, keyed by order id. */
+/** AREIS fee in dollars for each order, keyed by order id. */
 const feesForOrders = async (orders: any[]): Promise<Map<string, number>> => {
   const intentIds = orders.map(o => o.paymentIntentId).filter(Boolean)
   const orderIds = orders.map(o => o._id)

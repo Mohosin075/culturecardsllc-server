@@ -16,15 +16,15 @@ export type ITradeSettlementParty = {
   role: 'sender' | 'receiver'
   /** Agreed value of this party's item, the 4% is taken on it. */
   itemValue: number
-  /** ARIES's fee for this side, in dollars, before gross-up. */
+  /** AREIS's fee for this side, in dollars, before gross-up. */
   feeNet: number
   /** Cash difference this party owes the other side, in dollars. */
   cashNet: number
   /** Packing material fee, in dollars ($2 per trader). */
   materialFeeNet: number
-  /** Label from this party to ARIES, in dollars (0 if they send nothing). */
+  /** Label from this party to AREIS, in dollars (0 if they send nothing). */
   inboundLabelNet: number
-  /** Estimate for the label from ARIES back to them, in dollars. */
+  /** Estimate for the label from AREIS back to them, in dollars. */
   outboundLabelNet: number
   /** Set once both labels have been quoted for this party. */
   labelsQuoted?: boolean

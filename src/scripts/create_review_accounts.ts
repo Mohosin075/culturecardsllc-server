@@ -20,7 +20,7 @@ const buyerEmail = (process.env.REVIEW_BUYER_EMAIL || 'review.buyer@areisco.com'
 const sellerEmail = (process.env.REVIEW_SELLER_EMAIL || 'review.seller@areisco.com').toLowerCase()
 
 const shipFrom = {
-  name: 'ARIES Review Seller',
+  name: 'AREIS Review Seller',
   street1: '417 Montgomery St',
   city: 'San Francisco',
   state: 'CA',
@@ -89,7 +89,7 @@ const run = async () => {
           $unset: { rejectionReason: 1, accessRevokedAt: 1 },
           $setOnInsert: {
             whatTheySell: 'Trading cards (App Review account)',
-            businessName: 'ARIES Review Seller',
+            businessName: 'AREIS Review Seller',
             policyAcceptance: {
               sellerPolicy: true,
               termsAndConditions: true,

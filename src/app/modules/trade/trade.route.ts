@@ -93,7 +93,7 @@ router.post(
 )
 
 // ============================================================
-// 3. ADMIN: TRADES THROUGH ARIES (receive, authenticate, ship back)
+// 3. ADMIN: TRADES THROUGH AREIS (receive, authenticate, ship back)
 // ============================================================
 
 const ADMINS = [USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN]

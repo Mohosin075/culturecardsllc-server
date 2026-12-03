@@ -74,14 +74,14 @@ const completeTradeOffer = catchAsync(async (req: Request, res: Response) => {
   )
 
   // Three shapes come back: a payment this user still owes, a note that the
-  // other side has not paid yet, or the trade as it travels through ARIES.
+  // other side has not paid yet, or the trade as it travels through AREIS.
   const message = result?.clientSecret
     ? 'Pay your trade fee and shipping to continue.'
     : result?.awaitingCounterparty
       ? 'Your payment is settled. Waiting for the other trader to pay.'
       : result?.stage === 'completed'
         ? 'Trade completed. Ownership transferred.'
-        : 'Payment received. Your items now travel through ARIES for authentication.'
+        : 'Payment received. Your items now travel through AREIS for authentication.'
 
   sendResponse(res, {
     statusCode: StatusCodes.OK,

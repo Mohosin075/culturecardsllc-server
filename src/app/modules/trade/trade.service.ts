@@ -407,7 +407,7 @@ const declineTradeOffer = async (
  *
  * Returns the payment this caller owes (4% + $2 + their shipping, plus any
  * cash they add) until they have paid. After that it returns the trade: the
- * items now travel through ARIES, and the trade completes when they arrive.
+ * items now travel through AREIS, and the trade completes when they arrive.
  */
 const completeTradeOffer = async (offerId: string, userId: string): Promise<any> => {
   if (!Types.ObjectId.isValid(offerId)) {

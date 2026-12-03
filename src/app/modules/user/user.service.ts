@@ -413,7 +413,7 @@ const switchRole = async (user: JwtPayload, role: USER_ROLES) => {
   ) {
     throw new ApiError(
       StatusCodes.FORBIDDEN,
-      'Apply to become a seller first. You can switch to seller mode once ARIES approves your application.',
+      'Apply to become a seller first. You can switch to seller mode once AREIS approves your application.',
     )
   } else if (!isUserExist.roles.includes(role)) {
     // For other roles, they must already have it

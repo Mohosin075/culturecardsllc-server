@@ -14,18 +14,18 @@ export type IEscrowStatus = 'pending' | 'held' | 'released' | 'refunded'
 export type ITradeRole = 'sender' | 'receiver'
 
 /**
- * Where an accepted trade is. Every item travels participant → ARIES →
+ * Where an accepted trade is. Every item travels participant → AREIS →
  * other participant, and nothing ships until both sides have paid.
  */
 export type ITradeStage =
   | 'awaiting_payment' // accepted; one or both sides still owe
-  | 'awaiting_shipment' // paid; inbound labels bought, items not at ARIES yet
-  | 'in_authentication' // at least one item reached ARIES
+  | 'awaiting_shipment' // paid; inbound labels bought, items not at AREIS yet
+  | 'in_authentication' // at least one item reached AREIS
   | 'shipping_back' // both authenticated; outbound labels bought
   | 'completed'
   | 'cancelled'
 
-/** One side's items on their way through ARIES. */
+/** One side's items on their way through AREIS. */
 export type ITradeItemStatus =
   | 'none' // this side sends no items (cash only)
   | 'awaiting_shipment'
@@ -38,8 +38,8 @@ export type ITradeItemStatus =
 export type ITradeShipmentLeg = 'inbound' | 'outbound' | 'return'
 
 /**
- * One label. A two-sided trade has four: each participant → ARIES (inbound),
- * and ARIES → each participant (outbound). A cancelled trade may add returns.
+ * One label. A two-sided trade has four: each participant → AREIS (inbound),
+ * and AREIS → each participant (outbound). A cancelled trade may add returns.
  */
 export type ITradeShipment = {
   leg: ITradeShipmentLeg

@@ -55,7 +55,7 @@ const sumValues = (products: any[] | undefined): number =>
  *
  * Per the client (#6, #10): each participant pays 4% of what they put in —
  * their items plus any cash they add — and a $2 material fee. Their own
- * labels (to ARIES and back) are added when they open the payment, because
+ * labels (to AREIS and back) are added when they open the payment, because
  * quoting needs their address.
  *
  * `offer` must have senderProductIds and receiverProductIds populated.
@@ -86,7 +86,7 @@ export const buildSettlementPlan = async (
     itemValue,
     feeNet: round2((itemValue + cashNet) * (fees.tradeFeePercentPerSide / 100)),
     cashNet,
-    // Packing material is for items sent to ARIES; a cash-only side sends none.
+    // Packing material is for items sent to AREIS; a cash-only side sends none.
     materialFeeNet: itemCount > 0 ? rules.materialFee : 0,
     inboundLabelNet: 0,
     outboundLabelNet: 0,
@@ -281,7 +281,7 @@ export const createPartyPaymentIntent = async (
       amount: party.chargeCents,
       currency: 'usd',
       customer: customerId,
-      description: `ARIES trade ${offer.tradeCode || offer._id}`,
+      description: `AREIS trade ${offer.tradeCode || offer._id}`,
       metadata,
     })
   }
@@ -449,8 +449,8 @@ export const createExtraChargeIntent = async (
       customer: customerId,
       description:
         party.extraReason === 'return_shipping'
-          ? 'ARIES trade return shipping'
-          : 'ARIES trade shipping adjustment',
+          ? 'AREIS trade return shipping'
+          : 'AREIS trade shipping adjustment',
       metadata: {
         purchaseType: 'trade_extra',
         tradeOfferId: offerId,

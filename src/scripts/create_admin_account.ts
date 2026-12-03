@@ -20,7 +20,7 @@ import { USER_ROLES, USER_STATUS } from '../enum/user'
 const email = (process.env.NEW_ADMIN_EMAIL || '').trim().toLowerCase()
 const role =
   process.env.NEW_ADMIN_ROLE === 'admin' ? USER_ROLES.ADMIN : USER_ROLES.SUPER_ADMIN
-const name = (process.env.NEW_ADMIN_NAME || '').trim() || 'ARIES Admin'
+const name = (process.env.NEW_ADMIN_NAME || '').trim() || 'AREIS Admin'
 const given = process.env.NEW_ADMIN_PASSWORD || ''
 const grantExisting = process.env.GRANT_EXISTING === '1'
 

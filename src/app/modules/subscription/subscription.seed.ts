@@ -1,7 +1,7 @@
 import { SubscriptionPlan } from './subscription-plan.model'
 import { stripeService } from './stripe.service'
 
-// Default subscription plans for Aries
+// Default subscription plans for AREIS
 const defaultPlans = [
   {
     name: 'Free Plan',

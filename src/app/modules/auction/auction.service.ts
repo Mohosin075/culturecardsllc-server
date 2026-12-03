@@ -113,7 +113,7 @@ const createLiveStream = async (
   }
 
   // Seller activation (client spec, section 5): a seller cannot livestream
-  // until ARIES approved them and Stripe cleared them for payouts.
+  // until AREIS approved them and Stripe cleared them for payouts.
   await SellerServices.assertSellerCanSell(seller._id)
 
   if (!payload.agoraChannelName) {
@@ -780,7 +780,7 @@ const completeAuction = async (
   // 1. Try automatic off-session charge if the winner has saved card details.
   //
   // This is a direct charge on the seller's connected account: Stripe's fee
-  // comes out of the seller's proceeds and ARIES's cut is taken as the
+  // comes out of the seller's proceeds and AREIS's cut is taken as the
   // application fee, so the money is already split by the time the order
   // exists. If the seller is not payout-ready the charge is refused, and the
   // winner falls through to the checkout session below.

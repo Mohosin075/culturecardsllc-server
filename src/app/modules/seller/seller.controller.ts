@@ -93,8 +93,8 @@ const renderBounce = (
 
 const stripeReturn = catchAsync(async (req: Request, res: Response) => {
   renderBounce(res, {
-    heading: 'Return to ARIES',
-    body: 'Open the app to check your Stripe status. If Stripe still needs information, you can continue setup there. Once Stripe marks setup complete, your application can move to ARIES review.',
+    heading: 'Return to AREIS',
+    body: 'Open the app to check your Stripe status. If Stripe still needs information, you can continue setup there. Once Stripe marks setup complete, your application can move to AREIS review.',
   })
 })
 

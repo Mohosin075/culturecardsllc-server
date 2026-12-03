@@ -670,7 +670,7 @@ class DashboardService {
         .sort({ createdAt: -1 })
         .populate('userId', 'name fullName email')
 
-      // ARIES's real cut: the Stripe application fee recorded on the order,
+      // AREIS's real cut: the Stripe application fee recorded on the order,
       // or the configured sale fee for older orders that predate recording it.
       const fees = await MarketplaceCharge.getFeeSettings()
       const salePct = fees.saleFeePercent / 100

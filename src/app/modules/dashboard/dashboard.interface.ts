@@ -238,7 +238,7 @@ export type IReportsAndAnalyticsResponse = {
   summary: {
     totalSales: number
     totalSalesChange: string // e.g. '+12.5%'
-    platformFees?: number // ARIES's cut (Stripe application fees) in the period
+    platformFees?: number // AREIS's cut (Stripe application fees) in the period
     platformFeesChange?: string
     activeUsers: number
     activeUsersChange: string // e.g. '+19.4%'
@@ -276,9 +276,9 @@ export type IPlatformSettings = {
    * can be changed without a deploy.
    */
   marketplaceFees: {
-    /** ARIES fee on a completed livestream / buy-now sale. Spec: 6.5%. */
+    /** AREIS fee on a completed livestream / buy-now sale. Spec: 6.5%. */
     saleFeePercent: number
-    /** ARIES fee each side pays on a trade. Spec: 4%. */
+    /** AREIS fee each side pays on a trade. Spec: 4%. */
     tradeFeePercentPerSide: number
     /** Stripe's percentage for standard domestic cards. Spec: 2.9%. */
     stripePercent: number
@@ -291,7 +291,7 @@ export type IPlatformSettings = {
     materialFee: number
     /** Hours both traders have to pay after an offer is accepted. */
     paymentWindowHours: number
-    /** Business days to ship to ARIES once labels are issued (5 or 7). */
+    /** Business days to ship to AREIS once labels are issued (5 or 7). */
     shipByBusinessDays: number
   }
   paymentGateway: {

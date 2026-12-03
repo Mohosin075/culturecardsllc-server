@@ -8,7 +8,7 @@ import { RefundValidations } from './refund.validation'
 const router = express.Router()
 
 // ── Buyer ──────────────────────────────────────────────────────────────────
-// "Buyers request refunds through ARIES" — this never reverses a charge on
+// "Buyers request refunds through AREIS" — this never reverses a charge on
 // its own; an admin decides.
 router.post(
   '/request',

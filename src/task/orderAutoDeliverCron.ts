@@ -82,7 +82,7 @@ export const startOrderAutoDeliverCron = (): void => {
               await sendPushNotification(
                 buyerUser.deviceToken,
                 'Order delivered',
-                'Your package has been auto-marked as delivered. Thank you for shopping with CultureCards!',
+                'Your package has been auto-marked as delivered. Thank you for shopping with AREIS!',
                 { type: 'ORDER_UPDATE', orderId: order._id.toString() },
               )
             } catch (fcmErr) {

@@ -1,7 +1,7 @@
 import { Model, Types } from 'mongoose'
 
 /**
- * The client's spec: "Buyers request refunds through ARIES. ARIES reviews and
+ * The client's spec: "Buyers request refunds through AREIS. AREIS reviews and
  * approves or rejects refund requests. Once approved, Stripe processes the
  * refund and deducts the refunded amount from the seller's available balance."
  *
@@ -54,7 +54,7 @@ export type RefundRequestModel = Model<IRefundRequest>
  *
  * On direct charges the dispute belongs to the seller's connected account and
  * the money is taken from their balance, which is the liability split the
- * client asked for. ARIES only needs to know it happened.
+ * client asked for. AREIS only needs to know it happened.
  */
 export type IDisputeRecord = {
   _id: Types.ObjectId

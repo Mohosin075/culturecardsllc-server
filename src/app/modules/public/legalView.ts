@@ -90,7 +90,7 @@ export const renderLegalHtml = (
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${title} - CultureCards LLC</title>
+    <title>${title} - AREIS LLC</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -292,7 +292,7 @@ export const renderLegalHtml = (
         <a href="/" class="brand-group">
           <div class="brand-badge">C</div>
           <div class="brand-text">
-            <span class="brand-title">CultureCards LLC</span>
+            <span class="brand-title">AREIS LLC</span>
             <span class="brand-subtitle">Legal Center</span>
           </div>
         </a>
@@ -320,7 +320,7 @@ export const renderLegalHtml = (
           </div>
           <div class="meta-item">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-            <span>CultureCards LLC • Florida, USA</span>
+            <span>AREIS LLC • Florida, USA</span>
           </div>
         </div>
       </div>
@@ -341,7 +341,7 @@ export const renderLegalHtml = (
     </div>
 
     <footer class="footer-bar">
-      <p>&copy; 2026 CultureCards LLC. All rights reserved. | <a href="/terms-and-conditions">Terms & Conditions</a> | <a href="/privacy-policy">Privacy Policy</a></p>
+      <p>&copy; 2026 AREIS LLC. All rights reserved. | <a href="/terms-and-conditions">Terms & Conditions</a> | <a href="/privacy-policy">Privacy Policy</a></p>
     </footer>
 
     <script>

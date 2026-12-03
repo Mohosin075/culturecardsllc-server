@@ -98,7 +98,7 @@ const createRefundRequest = async (
   notifyUser(
     order.sellerId,
     'Refund requested',
-    `A buyer asked for a $${requested.toFixed(2)} refund on one of your orders. ARIES will review it.`,
+    `A buyer asked for a $${requested.toFixed(2)} refund on one of your orders. AREIS will review it.`,
     NotificationType.REFUND_UPDATE,
     { orderId: String(order._id), refundRequestId: request._id.toString(), status: 'pending' },
   )
@@ -170,7 +170,7 @@ const listRefundRequestsForAdmin = async (
  * Approve a refund: reverse the charge on whichever account it was made on.
  *
  * On a marketplace sale that is the seller's connected account, so the money
- * comes out of the seller's balance — exactly what the spec asks. ARIES's
+ * comes out of the seller's balance — exactly what the spec asks. AREIS's
  * application fee is handed back too on a full refund, so a reversed sale
  * earns the platform nothing; on a partial refund the fee is kept, since the
  * sale did partly happen.
@@ -254,7 +254,7 @@ const approveRefundRequest = async (
   order.paymentStatus = isFullRefund ? 'refunded' : order.paymentStatus
   if (isFullRefund && order.deliveryStatus !== 'delivered') {
     order.deliveryStatus = 'cancelled'
-    order.cancelReason = 'Refunded by ARIES'
+    order.cancelReason = 'Refunded by AREIS'
   }
   await order.save()
 
@@ -288,7 +288,7 @@ const approveRefundRequest = async (
   notifyUser(
     request.sellerId,
     'Order refunded',
-    `ARIES refunded $${amount.toFixed(2)} to the buyer of one of your orders.`,
+    `AREIS refunded $${amount.toFixed(2)} to the buyer of one of your orders.`,
     NotificationType.REFUND_UPDATE,
     meta,
   )
@@ -335,7 +335,7 @@ const rejectRefundRequest = async (
  * Mirror a Stripe dispute locally.
  *
  * On direct charges the dispute is raised against the seller's connected
- * account and Stripe takes the money from their balance, so ARIES is
+ * account and Stripe takes the money from their balance, so AREIS is
  * recording rather than paying. `stripeAccountId` comes from the webhook
  * event's `account` field.
  */

@@ -12,7 +12,7 @@ const createRefundRequest = catchAsync(async (req: Request, res: Response) => {
     statusCode: StatusCodes.CREATED,
     success: true,
     message:
-      'Refund request submitted. ARIES will review it and let you know the outcome.',
+      'Refund request submitted. AREIS will review it and let you know the outcome.',
     data: result,
   })
 })

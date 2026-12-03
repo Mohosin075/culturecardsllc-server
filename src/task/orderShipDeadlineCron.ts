@@ -69,7 +69,7 @@ const cancelAndRefund = async (order: any): Promise<void> => {
         sellerId: order.sellerId?.toString(),
       })
 
-      // Full refund out of the seller's balance; ARIES's fee goes back too,
+      // Full refund out of the seller's balance; AREIS's fee goes back too,
       // since the sale never happened.
       await MarketplaceCharge.refundMarketplacePayment({
         paymentIntentId: order.paymentIntentId,

@@ -29,7 +29,7 @@ export const generatePDFInvoice = async (
       .fontSize(20)
       .text('CULTURECARDS', 50, 57)
       .fontSize(10)
-      .text('CultureCards LLC', 200, 50, { align: 'right' })
+      .text('AREIS LLC', 200, 50, { align: 'right' })
       .text('400 N Tampa St Ste 1550', 200, 65, { align: 'right' })
       .text('Tampa, FL 33602, USA', 200, 80, { align: 'right' })
       .moveDown()
@@ -138,7 +138,7 @@ export const generatePDFInvoice = async (
       .fontSize(10)
       .fillColor('#aaaaaa')
       .text(
-        'Thank you for choosing CultureCards. For assistance, contact support@culturecardsapp.com',
+        'Thank you for choosing AREIS. For assistance, contact support@culturecardsapp.com',
         50,
         700,
         { align: 'center', width: 500 },

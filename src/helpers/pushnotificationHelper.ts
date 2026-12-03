@@ -21,9 +21,9 @@ export const cleanPushTitle = (title: string): string => {
   let t = (title || '').replace(/[\s\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{2600}-\u{27BF}]+$/u, '').trim()
   if (t && t === t.toUpperCase() && /[A-Z]/.test(t)) {
     t = t.charAt(0) + t.slice(1).toLowerCase()
-    t = t.replace(/\baries\b/gi, 'ARIES')
+    t = t.replace(/\bareis\b/gi, 'AREIS')
   }
-  return t || 'ARIES'
+  return t || 'AREIS'
 }
 
 export const sendPushNotification = async (

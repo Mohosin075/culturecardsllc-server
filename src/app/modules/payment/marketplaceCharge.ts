@@ -11,11 +11,11 @@ import { User } from '../user/user.model'
  *
  * Every sale is a **direct charge** on the seller's connected account. That is
  * what the client's spec requires: Stripe's processing fee comes out of the
- * seller's proceeds rather than ARIES's, and dispute liability sits with the
- * seller. ARIES takes its cut through `application_fee_amount`, which Stripe
+ * seller's proceeds rather than AREIS's, and dispute liability sits with the
+ * seller. AREIS takes its cut through `application_fee_amount`, which Stripe
  * moves to the platform automatically — no manual transfer, no payout job.
  *
- * Trade fees are different: nobody is selling anything, ARIES is just
+ * Trade fees are different: nobody is selling anything, AREIS is just
  * collecting its own fee, so those stay as ordinary platform charges.
  */
 
@@ -56,7 +56,7 @@ export const getFeeSettings = async (): Promise<FeeSettings> => {
 }
 
 /**
- * ARIES's cut of a sale, in cents.
+ * AREIS's cut of a sale, in cents.
  *
  * The fee is taken on the item price only. Shipping and tax are passed through
  * to the seller untouched — charging a marketplace fee on postage would make
@@ -68,7 +68,7 @@ export const calculateSaleFee = (
 ): number => toCents(itemSubtotal * (fees.saleFeePercent / 100))
 
 /**
- * What a user must be charged so that ARIES nets `netWanted` after Stripe
+ * What a user must be charged so that AREIS nets `netWanted` after Stripe
  * takes its percentage and flat fee.
  *
  *   charge = (netWanted + flat) / (1 - percent)
@@ -183,7 +183,7 @@ export type DirectChargeResult = {
 
 /**
  * Create a direct-charge PaymentIntent on the seller's connected account,
- * with ARIES's cut as the application fee.
+ * with AREIS's cut as the application fee.
  */
 export const createDirectChargeIntent = async (params: {
   buyerId: string
@@ -449,7 +449,7 @@ export const findChargeAccount = async (params: {
  *
  * On a connected-account charge the money comes out of the seller's balance,
  * which is what the client's spec asks for. `refund_application_fee` also
- * hands ARIES's cut back, so a refunded sale earns the platform nothing —
+ * hands AREIS's cut back, so a refunded sale earns the platform nothing —
  * pass false to keep the fee on a partial or fault-based refund.
  */
 export const refundMarketplacePayment = async (params: {

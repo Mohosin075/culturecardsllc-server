@@ -18,7 +18,7 @@ export const renderAppBounce = (
   // reliably and can't be picked up by another app.
   const ua = String(res.req?.headers?.['user-agent'] || '')
   // On iPhone an older app also claims culturecards://, so use aries://,
-  // which only the current ARIES app registers.
+  // which only the current AREIS app registers.
   const rest = opts.deepLink.startsWith('culturecards://')
     ? opts.deepLink.slice('culturecards://'.length)
     : null
@@ -40,7 +40,7 @@ export const renderAppBounce = (
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>ARIES</title>
+<title>AREIS</title>
 <style>
   :root { color-scheme: dark; }
   body {
@@ -62,7 +62,7 @@ export const renderAppBounce = (
   <div class="card">
     <h1>${esc(opts.heading)}</h1>
     <p>${esc(opts.body)}</p>
-    <a href="${esc(opts.deepLink)}">${esc(opts.button || 'Return to ARIES')}</a>
+    <a href="${esc(opts.deepLink)}">${esc(opts.button || 'Return to AREIS')}</a>
   </div>
   <script>window.location.replace(${JSON.stringify(opts.deepLink)}); setTimeout(function () { window.location.replace(${JSON.stringify(fallbackLink)}) }, 1200)</script>
 </body>

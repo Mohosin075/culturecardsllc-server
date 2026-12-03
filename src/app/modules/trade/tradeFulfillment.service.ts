@@ -28,9 +28,9 @@ import { TradeVoteServices } from './tradeVote.service'
 import { runInTransaction } from './tradeTransaction'
 
 /**
- * Moves a paid trade through ARIES:
+ * Moves a paid trade through AREIS:
  *
- *   both pay → inbound labels → items reach ARIES → authenticated
+ *   both pay → inbound labels → items reach AREIS → authenticated
  *   → outbound labels → delivered → completed (ownership swapped, cash paid out)
  *
  * and handles the ways it can stop early (client answers #4, #8, #9 and the
@@ -133,8 +133,8 @@ const cheapestRate = async (
 // ── Quoting (at payment) ────────────────────────────────────────────────────
 
 /**
- * Prices one trader's two labels: their items to ARIES, and the other side's
- * items from ARIES to them. Stores both as quoted shipments on the trade.
+ * Prices one trader's two labels: their items to AREIS, and the other side's
+ * items from AREIS to them. Stores both as quoted shipments on the trade.
  */
 export const quotePartyLabels = async (
   offer: any,
@@ -283,7 +283,7 @@ const record = (offer: any, message: string, actorId?: string, stage?: ITradeSta
 // ── Paid → labels ───────────────────────────────────────────────────────────
 
 /**
- * Both sides have paid: buy the labels to ARIES and start the ship-by clock.
+ * Both sides have paid: buy the labels to AREIS and start the ship-by clock.
  * Called from the Stripe webhook. Safe to call again (admin "retry labels").
  */
 export const startFulfillment = async (offerId: string, actorId?: string) => {
@@ -321,7 +321,7 @@ export const startFulfillment = async (offerId: string, actorId?: string) => {
     record(offer, `Could not buy inbound label(s): ${errors.join('; ')}`, actorId)
   } else if (!offer.labelsIssuedAt) {
     offer.labelsIssuedAt = new Date()
-    record(offer, 'Shipping labels to ARIES issued.', actorId)
+    record(offer, 'Shipping labels to AREIS issued.', actorId)
   }
   await offer.save()
 
@@ -329,7 +329,7 @@ export const startFulfillment = async (offerId: string, actorId?: string) => {
     const rules = await TradeSettlementServices.getTradeRules()
     await notify(
       offer,
-      `${label(offer)}: both payments are in. Your shipping label to ARIES is ready — print it and ship within ${rules.shipByBusinessDays} business days.`,
+      `${label(offer)}: both payments are in. Your shipping label to AREIS is ready — print it and ship within ${rules.shipByBusinessDays} business days.`,
       'LABEL READY 📦',
     )
   }
@@ -374,12 +374,12 @@ export const applyTrackingUpdate = async (update: TrackingUpdate): Promise<boole
       const key = itemStatusKey(shipment.party)
       if (MOVING.has(update.status) && offer[key] === 'awaiting_shipment') {
         offer[key] = 'in_transit'
-        record(offer, `${shipment.party} item shipped to ARIES.`)
+        record(offer, `${shipment.party} item shipped to AREIS.`)
       }
       if (delivered && ['awaiting_shipment', 'in_transit'].includes(offer[key])) {
         offer[key] = 'received'
         if (offer.stage === 'awaiting_shipment') offer.stage = 'in_authentication'
-        record(offer, `${shipment.party} item delivered to ARIES.`)
+        record(offer, `${shipment.party} item delivered to AREIS.`)
       }
     }
 
@@ -412,7 +412,7 @@ const requireActive = (offer: any) => {
   }
 }
 
-/** The item(s) arrived at ARIES (for when tracking did not say so). */
+/** The item(s) arrived at AREIS (for when tracking did not say so). */
 export const markReceived = async (offerId: string, partyInput: string, actorId: string) => {
   const role = requireRole(partyInput)
   const offer: any = await populated(offerId)
@@ -429,9 +429,9 @@ export const markReceived = async (offerId: string, partyInput: string, actorId:
     offer.markModified('shipments')
   }
   if (offer.stage === 'awaiting_shipment') offer.stage = 'in_authentication'
-  record(offer, `${role} item received at ARIES.`, actorId)
+  record(offer, `${role} item received at AREIS.`, actorId)
   await offer.save()
-  await notify(offer, `${label(offer)}: your item arrived at ARIES and is being authenticated.`, 'ITEM RECEIVED 🔍', role)
+  await notify(offer, `${label(offer)}: your item arrived at AREIS and is being authenticated.`, 'ITEM RECEIVED 🔍', role)
   return offer
 }
 
@@ -511,7 +511,7 @@ export const authenticateItem = async (
 // ── Admin: ship back ────────────────────────────────────────────────────────
 
 /**
- * Both sides authenticated: buy the labels from ARIES to each trader and
+ * Both sides authenticated: buy the labels from AREIS to each trader and
  * settle the difference against what they paid for them (client #8, #9).
  */
 export const shipBack = async (offerId: string, actorId?: string) => {
@@ -638,7 +638,7 @@ const shipped = (status?: ITradeItemStatus) =>
 /**
  * 'failed_authentication' (client, 2026-11-28): the owner of an item that
  * fails authentication pays to ship things back and keeps losing the $2
- * material fee (and the label to ARIES they used), but their 4% fee is
+ * material fee (and the label to AREIS they used), but their 4% fee is
  * returned. The other trader is reimbursed in full.
  */
 export type CancelPolicy = 'default' | 'failed_authentication'
@@ -662,9 +662,9 @@ export type CancelPlan = {
  *
  * - The innocent side gets everything back (client #4).
  * - The side at fault forfeits their 4% (follow-up #6). Their $2 material fee
- *   and their label to ARIES come back only if they never shipped. The cash
+ *   and their label to AREIS come back only if they never shipped. The cash
  *   they added and their unused return-label estimate always come back.
- * - Items already at (or on the way to) ARIES go back to their owner. The
+ * - Items already at (or on the way to) AREIS go back to their owner. The
  *   side at fault pays for those return labels (follow-up #6); with no single
  *   side at fault each owner pays for their own.
  */

@@ -222,7 +222,7 @@ const drawLiveWinner = async (
   notifyUser(
     winnerUser?._id ?? winnerUser,
     'You won the giveaway',
-    `You were drawn as the winner of ${activeConfig.title || 'the ARIES giveaway'}. We'll contact you about delivery.`,
+    `You were drawn as the winner of ${activeConfig.title || 'the AREIS giveaway'}. We'll contact you about delivery.`,
     NotificationType.SYSTEM_ALERT,
     { giveawaySlug: slug, ...(streamId && { streamId: String(streamId) }) },
   )

@@ -7,7 +7,7 @@ const resend = config.email.resend_api_key
   : null
 
 const sendEmail = async (values: ISendEmail) => {
-  const fromName = 'Aries'
+  const fromName = 'AREIS'
   const fromEmail = config.email.from || 'no-reply@areisco.com'
 
   if (!resend) {

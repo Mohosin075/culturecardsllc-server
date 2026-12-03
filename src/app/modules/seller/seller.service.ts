@@ -111,7 +111,7 @@ const dedupe = (values: string[]): string[] => Array.from(new Set(values))
 
 /**
  * Store review accounts (config.seller.stripeExemptSellerEmails) may sell once
- * ARIES approves them, without finishing Stripe onboarding.
+ * AREIS approves them, without finishing Stripe onboarding.
  */
 const isStripeExemptSeller = async (
   userId: string | Types.ObjectId,
@@ -191,9 +191,9 @@ const syncApplicationWithStripe = async (
     }
     application.stripe = StripeConnectService.mapAccountToState(account)
 
-    // Stripe form finished -> hand over to the ARIES admin queue. A seller
-    // ARIES already approved before applications existed goes straight back
-    // to approved: their ARIES review is done, only Stripe was missing.
+    // Stripe form finished -> hand over to the AREIS admin queue. A seller
+    // AREIS already approved before applications existed goes straight back
+    // to approved: their AREIS review is done, only Stripe was missing.
     if (
       application.stripe.detailsSubmitted &&
       application.status === 'stripe_pending'
@@ -256,7 +256,7 @@ const applyAsSeller = async (
   if (application?.accessRevokedAt) {
     throw new ApiError(
       StatusCodes.CONFLICT,
-      'ARIES can restore seller access using your existing application. Contact support for help.',
+      'AREIS can restore seller access using your existing application. Contact support for help.',
     )
   }
 
@@ -387,7 +387,7 @@ const getStripeDashboardLink = async (
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// 3. Return to ARIES — status for the app
+// 3. Return to AREIS — status for the app
 // ────────────────────────────────────────────────────────────────────────────
 
 const getMyOnboardingState = async (
@@ -417,7 +417,7 @@ const syncByAccountId = async (accountId: string): Promise<void> => {
 }
 
 /**
- * The seller's own earnings, straight from their Stripe balance. ARIES's 6.5%
+ * The seller's own earnings, straight from their Stripe balance. AREIS's 6.5%
  * has already been removed as the application fee and Stripe's processing fee
  * has already been deducted, so these are the figures the seller will
  * actually be paid.
@@ -556,7 +556,7 @@ const approveApplication = async (
   io?.to(userId).emit('seller-onboarding-updated')
   notifyUser(
     userId,
-    restoringAccess ? 'Selling access restored' : 'You can sell on ARIES now',
+    restoringAccess ? 'Selling access restored' : 'You can sell on AREIS now',
     restoringAccess
       ? 'Your seller account is active again. You can list items and go live.'
       : 'Your seller application was approved. List your first item or go live.',
@@ -615,8 +615,8 @@ const removeSellerAccess = async (userId: string, adminId: string, reason: strin
     userId,
     'Selling access removed',
     reason
-      ? `ARIES removed your selling access: ${reason}`
-      : 'ARIES removed your selling access. Contact support if you think this is a mistake.',
+      ? `AREIS removed your selling access: ${reason}`
+      : 'AREIS removed your selling access. Contact support if you think this is a mistake.',
     NotificationType.SELLER_UPDATE,
     { status: 'removed' },
   )
@@ -667,7 +667,7 @@ const rejectApplication = async (
 
 /**
  * Section 5 of the client's spec. A seller may list products or go live only
- * when ARIES approved them **and** Stripe will let them take money.
+ * when AREIS approved them **and** Stripe will let them take money.
  *
  * Throws a 403 describing the step that is still missing.
  */
@@ -680,7 +680,7 @@ const assertSellerCanSell = async (userId: string | Types.ObjectId): Promise<voi
   if (!user.sellerVerified) {
     throw new ApiError(
       StatusCodes.FORBIDDEN,
-      'Your seller application is still under review by ARIES.',
+      'Your seller application is still under review by AREIS.',
     )
   }
 

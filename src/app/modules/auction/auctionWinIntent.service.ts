@@ -15,7 +15,7 @@ import { User } from '../user/user.model'
  * The win already has a pending Payment row (made when the auction closed,
  * together with a Checkout link kept as a fallback). This makes a
  * PaymentIntent for the same amount on the seller's connected account, with
- * ARIES's sale fee as the application fee, exactly like the Checkout path.
+ * AREIS's sale fee as the application fee, exactly like the Checkout path.
  * The buyer's shipping address comes from the sheet and is saved on the order.
  *
  * The order is created once the intent has succeeded: right away when the app

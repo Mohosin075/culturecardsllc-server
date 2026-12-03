@@ -29,7 +29,7 @@ export class EmailProvider {
         data.data,
       )
 
-      const fromName = 'Aries'
+      const fromName = 'AREIS'
       const fromEmail = config.email.from || 'no-reply@areisco.com'
 
       if (!this.resend) {

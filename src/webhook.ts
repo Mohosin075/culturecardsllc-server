@@ -79,7 +79,7 @@ webhookApp.post(
 
       // Chargebacks. On direct charges the dispute belongs to the seller's
       // connected account and Stripe takes the money from their balance, so
-      // ARIES is recording what happened rather than paying for it.
+      // AREIS is recording what happened rather than paying for it.
       // `event.account` is the connected account the dispute was raised on.
       if (event.type.startsWith('charge.dispute.')) {
         try {

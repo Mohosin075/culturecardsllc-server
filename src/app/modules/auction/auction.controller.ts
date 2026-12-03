@@ -373,9 +373,9 @@ const checkoutReturn = catchAsync(async (req: Request, res: Response) => {
   }
   renderAppBounce(res, {
     heading: 'Payment received',
-    body: 'Thank you! Taking you back to ARIES to see your order.',
+    body: 'Thank you! Taking you back to AREIS to see your order.',
     deepLink: 'culturecards://purchases?paid=1',
-    button: 'Open ARIES',
+    button: 'Open AREIS',
   })
 })
 
@@ -384,7 +384,7 @@ const checkoutCancel = catchAsync(async (_req: Request, res: Response) => {
     heading: 'Payment not completed',
     body: 'No money was taken. You can pay from My purchases before the link expires.',
     deepLink: 'culturecards://purchases',
-    button: 'Back to ARIES',
+    button: 'Back to AREIS',
   })
 })
 

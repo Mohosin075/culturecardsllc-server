@@ -114,7 +114,7 @@ export const createConnectedAccount = async (params: {
   // events) keeps using v1, which Stripe supports for v2-created accounts.
   //
   // Responsibilities match the client's spec: Stripe's processing fee comes
-  // out of the seller's proceeds, and Stripe (not ARIES) carries the risk of
+  // out of the seller's proceeds, and Stripe (not AREIS) carries the risk of
   // negative balances. Stripe refuses platform-held losses on this platform.
   const created = await callStripe('account create', () =>
     stripe.rawRequest(
@@ -144,7 +144,7 @@ export const createConnectedAccount = async (params: {
         },
         metadata: {
           areisUserId: params.userId,
-          platform: 'ARIES',
+          platform: 'AREIS',
         },
       },
       {

@@ -27,7 +27,7 @@ const getAllPublics = async (
   if (!result && type === 'safety-disclaimer') {
     return {
       type: 'safety-disclaimer',
-      content: 'Welcome to CultureCards LLC! Enjoy browsing sports cards, trading cards, and live stream auctions safely. Registration and payment methods are only required when you decide to place a bid or complete a purchase. Please trade responsibly.',
+      content: 'Welcome to AREIS! Enjoy browsing sports cards, trading cards, and live stream auctions safely. Registration and payment methods are only required when you decide to place a bid or complete a purchase. Please trade responsibly.',
     }
   }
   return result || null
