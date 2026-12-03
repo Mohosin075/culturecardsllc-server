@@ -179,5 +179,9 @@ TradeOfferSchema.pre('validate', function (next) {
   next()
 })
 
+// Performance Phase 2 (docs/PERFORMANCE_AUDIT.md section 6): additive, non-unique.
+TradeOfferSchema.index({ senderId: 1, createdAt: -1 }) // sent offers
+TradeOfferSchema.index({ receiverId: 1, createdAt: -1 }) // received offers
+
 export const TradeOffer = model<ITradeOffer>('TradeOffer', TradeOfferSchema)
 export default TradeOffer

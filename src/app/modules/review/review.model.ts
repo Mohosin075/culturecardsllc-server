@@ -24,4 +24,10 @@ const reviewSchema = new Schema<IReview, ReviewModel>(
   },
 )
 
+// Performance Phase 2 (docs/PERFORMANCE_AUDIT.md section 6): additive, non-unique.
+reviewSchema.index({ reviewee: 1, createdAt: -1 }) // a seller's reviews and rating
+reviewSchema.index({ reviewer: 1 }) // "already reviewed?" check
+reviewSchema.index({ orderId: 1 })
+reviewSchema.index({ tradeOfferId: 1 })
+
 export const Review = model<IReview, ReviewModel>('Review', reviewSchema)

@@ -71,4 +71,8 @@ const paymentSchema = new Schema<IPayment, PaymentModel>(
 paymentSchema.index({ userId: 1 })
 paymentSchema.index({ paymentIntentId: 1 })
 
+// Performance Phase 2 (docs/PERFORMANCE_AUDIT.md section 6): additive, non-unique.
+paymentSchema.index({ orderId: 1 }) // order history $or
+paymentSchema.index({ 'metadata.checkoutSessionId': 1 }, { sparse: true }) // checkout webhook $or
+
 export const Payment = model<IPayment, PaymentModel>('Payment', paymentSchema)

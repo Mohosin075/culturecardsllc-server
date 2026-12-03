@@ -169,4 +169,7 @@ export const AUTH_FIELDS = [
   'oneTimeCode', 'latestRequestAt', 'expiresAt', 'requestCount', 'authType',
 ].map(f => `+authentication.${f}`).join(' ')
 
+// Performance Phase 2 (docs/PERFORMANCE_AUDIT.md section 6): additive, non-unique.
+UserSchema.index({ blockedUsers: 1 }) // "who blocked me" on every stream list
+
 export const User = model<IUser, UserModel>('User', UserSchema)

@@ -138,5 +138,10 @@ const OrderSchema = new Schema<IOrder>(
 
 OrderSchema.index({ streamId: 1, sellerId: 1, buyerId: 1, paymentStatus: 1, createdAt: 1 })
 
+// Performance Phase 2 (docs/PERFORMANCE_AUDIT.md section 6): additive, non-unique.
+OrderSchema.index({ paymentIntentId: 1 }, { sparse: true }) // duplicate-order check on create (not unique yet)
+OrderSchema.index({ buyerId: 1, createdAt: -1 }) // my orders / history (buyer)
+OrderSchema.index({ sellerId: 1, createdAt: -1 }) // my sales / history (seller)
+
 export const Order = model<IOrder>('Order', OrderSchema)
 export default Order
