@@ -8,12 +8,27 @@ import { Chat } from '../chat/chat.model'
 import { sendPushNotification } from '../../../helpers/pushnotificationHelper'
 import { emitChatListChanged, emitToUsers, markChatSeen } from '../chat/chatPresence'
 
+// Staff can read/answer any chat (support, disputes); everyone else must be in it.
+const STAFF_ROLES = new Set(['ADMIN', 'SUPER_ADMIN'])
+const isStaff = (role?: string) => STAFF_ROLES.has(String(role || '').toUpperCase())
+
+// Fields a client may never set on a message (the server decides these).
+const SERVER_ONLY_FIELDS = ['seen', 'delivered', 'messageType', 'metadata', 'sender', 'receiver', '_id', 'createdAt', 'updatedAt']
+
 const sendMessageToDB = async (
   userId: string,
   payload: any,
+  role?: string,
 ): Promise<IMessage> => {
   const chat = await Chat.findById(payload.chatId).populate('participants')
   if (!chat) throw new ApiError(StatusCodes.NOT_FOUND, 'Chat not found')
+
+  const isMember = chat.participants.some((p: any) => String(p?._id ?? p) === String(userId))
+  if (!isMember && !isStaff(role)) {
+    throw new ApiError(StatusCodes.FORBIDDEN, 'You are not part of this chat')
+  }
+  payload = { ...payload }
+  for (const key of SERVER_ONLY_FIELDS) delete payload[key]
 
   // find the receiver (the participant that is NOT the sender)
   const receiver = chat.participants.find(
@@ -114,12 +129,20 @@ const getMessageFromDB = async (
   chatId: string,
   user: any,
 ): Promise<IMessage[]> => {
+  if (!mongoose.Types.ObjectId.isValid(chatId)) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, 'Invalid chat ID')
+  }
+  const isMember = await Chat.exists({ _id: chatId, participants: user.userId })
+  if (!isMember && !isStaff(user?.role)) {
+    throw new ApiError(StatusCodes.FORBIDDEN, 'You are not part of this chat')
+  }
+
   // Opening a chat marks the other side's messages as seen and tells them live.
   await markChatSeen(String(chatId), String(user.userId))
 
   const messages = await Message.find({ chatId })
     .sort({ createdAt: -1 })
-    .populate('sender', 'name fullName email profile role')
+    .populate('sender', 'name fullName profile role')
     .populate({
       path: 'metadata.tradeOfferId',
       populate: [

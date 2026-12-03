@@ -8,7 +8,7 @@ import { JwtPayload } from 'jsonwebtoken'
 const sendMessage = catchAsync(async (req: Request, res: Response) => {
   const user = req.user as JwtPayload
 
-  const message = await MessageService.sendMessageToDB(user.userId, req.body)
+  const message = await MessageService.sendMessageToDB(user.userId, req.body, user.role)
   sendResponse(res, {
     statusCode: StatusCodes.OK,
     success: true,
@@ -20,7 +20,6 @@ const sendMessage = catchAsync(async (req: Request, res: Response) => {
 const getMessage = catchAsync(async (req: Request, res: Response) => {
   const user = req.user as JwtPayload
   const id = req.params.id
-  console.log({ id }, 'chatId')
   const messages = await MessageService.getMessageFromDB(id, user)
   sendResponse(res, {
     statusCode: StatusCodes.OK,

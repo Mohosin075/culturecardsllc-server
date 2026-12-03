@@ -7,13 +7,14 @@ const router = express.Router()
 
 router.post(
   '/',
-  fileAndBodyProcessorUsingDiskStorage(),
+  // Auth first: strangers must not be able to write uploads to disk.
   auth(
     USER_ROLES.BUYER,
     USER_ROLES.SELLER,
     USER_ROLES.ADMIN,
     USER_ROLES.SUPER_ADMIN,
   ),
+  fileAndBodyProcessorUsingDiskStorage(),
   MessageController.sendMessage,
 )
 router.get(

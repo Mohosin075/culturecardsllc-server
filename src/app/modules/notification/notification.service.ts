@@ -392,13 +392,14 @@ const getAllNotifications = async (
   }
 }
 
-const getNotificationById = async (id: string): Promise<INotification> => {
+const getNotificationById = async (id: string, userId?: string): Promise<INotification> => {
   if (!Types.ObjectId.isValid(id)) {
     throw new ApiError(StatusCodes.BAD_REQUEST, 'Invalid notification ID')
   }
 
-  const result = await Notification.findById(id)
-    .populate('userId', 'name email')
+  // Only the owner can open a notification.
+  const result = await Notification.findOne({ _id: id, userId })
+    .populate('userId', 'name')
     .lean()
 
   if (!result) {

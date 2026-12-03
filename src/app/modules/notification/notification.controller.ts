@@ -64,7 +64,7 @@ const getMyNotifications = catchAsync(async (req: Request, res: Response) => {
 
 const getNotificationById = catchAsync(async (req: Request, res: Response) => {
   const { id } = req.params
-  const result = await NotificationServices.getNotificationById(id)
+  const result = await NotificationServices.getNotificationById(id, (req as any).user?.userId)
 
   sendResponse(res, {
     statusCode: StatusCodes.OK,
