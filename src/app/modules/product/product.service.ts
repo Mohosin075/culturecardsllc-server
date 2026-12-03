@@ -191,7 +191,7 @@ const getAllProducts = async (
 
   const [rawProducts, total] = await Promise.all([
     Product.find(query)
-      .populate('sellerId', 'name fullName username email image photo')
+      .populate('sellerId', 'name fullName username image photo')
       .sort(sortConditions)
       .skip(skip)
       .limit(limit)
@@ -217,7 +217,7 @@ const getProductById = async (id: string): Promise<IProduct> => {
     throw new ApiError(StatusCodes.BAD_REQUEST, 'Invalid Product ID')
   }
   const rawProduct = await Product.findById(id)
-    .populate('sellerId', 'name fullName email image photo stripeCustomerId')
+    .populate('sellerId', 'name fullName username image photo')
     .lean()
   if (!rawProduct) {
     throw new ApiError(StatusCodes.NOT_FOUND, 'Product not found')

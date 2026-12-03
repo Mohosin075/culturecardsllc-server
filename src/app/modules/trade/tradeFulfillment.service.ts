@@ -26,6 +26,7 @@ import { TradeSettlement } from './tradeSettlement.model'
 import { TradeSettlementServices } from './tradeSettlement.service'
 import { TradeVoteServices } from './tradeVote.service'
 import { runInTransaction } from './tradeTransaction'
+import { emitToUsers } from '../chat/chatPresence'
 
 /**
  * Moves a paid trade through AREIS:
@@ -246,7 +247,7 @@ const notify = async (
           metadata: { tradeOfferId, statusLabel },
         })
         await Chat.findByIdAndUpdate(chat._id, { $set: { updatedAt: new Date() } })
-        if (io) io.emit(`getMessage::${chat._id}`, created)
+        emitToUsers(chat.participants as any[], `getMessage::${chat._id}`, created)
       }
     }
   } catch (err) {

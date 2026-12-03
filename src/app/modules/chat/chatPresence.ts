@@ -12,6 +12,27 @@ import { Message } from '../message/message.model'
 
 const getIo = () => (global as any).io
 
+/**
+ * Sends a chat event only to the given users (their personal rooms).
+ * Chat messages used to go out with io.emit, so any connected socket could
+ * read every conversation by listening for getMessage::<chatId>.
+ */
+export const emitToUsers = (userIds: unknown[], event: string, payload?: unknown) => {
+  const io = getIo()
+  if (!io) return
+  const rooms = [...new Set(userIds.filter(Boolean).map(id => String((id as any)?._id ?? id)))]
+  if (rooms.length === 0) return
+  if (payload === undefined) io.to(rooms).emit(event)
+  else io.to(rooms).emit(event, payload)
+}
+
+/** Tells each user their own chat list changed. */
+export const emitChatListChanged = (userIds: unknown[]) => {
+  for (const id of new Set(userIds.filter(Boolean).map(u => String((u as any)?._id ?? u)))) {
+    emitToUsers([id], `updateChatList::${id}`)
+  }
+}
+
 /** The other participants of a chat, or null if the user isn't in it. */
 export const otherParticipants = async (
   chatId: string,
@@ -55,9 +76,8 @@ export const markChatSeen = async (chatId: string, readerId: string) => {
   const senders = [...new Set(unread.map(m => String(m.sender)))]
   for (const senderId of senders) {
     io.to(senderId).emit('chat-seen', { chatId, readerId: String(readerId), at })
-    io.emit(`updateChatList::${senderId}`)
   }
-  io.emit(`updateChatList::${readerId}`)
+  emitChatListChanged([...senders, readerId])
 }
 
 /**

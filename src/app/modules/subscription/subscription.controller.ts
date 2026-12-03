@@ -169,8 +169,6 @@ const handleWebhook = catchAsync(async (req: Request, res: Response) => {
   const signature = req.headers['stripe-signature'] as string
   const payload = req.body
 
-  console.log({ payload })
-
   // Verify webhook signature and construct event
   const event = webhookService.verifyWebhookSignature(payload, signature)
 

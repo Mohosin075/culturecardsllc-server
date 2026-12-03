@@ -6,7 +6,7 @@ import { StatusCodes } from 'http-status-codes'
 import { User } from '../user/user.model'
 import { Chat } from '../chat/chat.model'
 import { sendPushNotification } from '../../../helpers/pushnotificationHelper'
-import { markChatSeen } from '../chat/chatPresence'
+import { emitChatListChanged, emitToUsers, markChatSeen } from '../chat/chatPresence'
 
 const sendMessageToDB = async (
   userId: string,
@@ -73,9 +73,8 @@ const sendMessageToDB = async (
 
   const io = (global as any).io
   if (io) {
-    io.emit(`getMessage::${data?.chatId}`, response)
-    io.emit(`updateChatList::${data?.sender}`)
-    io.emit(`updateChatList::${data?.receiver}`)
+    emitToUsers([data?.sender, data?.receiver], `getMessage::${data?.chatId}`, response)
+    emitChatListChanged([data?.sender, data?.receiver])
   }
 
   // Send push notification to receiver (non-blocking)

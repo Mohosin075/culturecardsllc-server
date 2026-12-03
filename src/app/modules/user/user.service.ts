@@ -54,7 +54,6 @@ const getUserStats = async (userId: string) => {
 }
 
 const updateProfile = async (user: JwtPayload, payload: Partial<IUser>) => {
-  console.log({ payload })
   const isUserExist = await User.findOne({
     _id: user.userId,
     status: { $nin: [USER_STATUS.DELETED] },

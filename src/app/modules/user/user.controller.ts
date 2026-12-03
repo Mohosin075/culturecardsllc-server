@@ -12,7 +12,6 @@ import ApiError from '../../../errors/ApiError'
 import { userFilterableFields } from './user.constants'
 
 const updateProfile = catchAsync(async (req: Request, res: Response) => {
-  console.log(req.body)
   const { images, ...userData } = req.body
 
   if (images) {

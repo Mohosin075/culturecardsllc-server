@@ -34,8 +34,9 @@ export const sendPushNotification = async (
   icon?: string,
   threadId?: string,
 ) => {
-  console.log('Sending push notification to:', deviceToken)
-  console.log('Notification data:', data)
+  // Device tokens are credentials for pushing to a phone: log only a hint.
+  const tokenHint = typeof deviceToken === 'string' ? `…${deviceToken.slice(-6)}` : 'unknown'
+  console.log('Sending push notification to device', tokenHint, 'type:', (data as any)?.type ?? 'n/a')
   const message: admin.messaging.Message = {
     token: deviceToken,
     notification: { title: cleanPushTitle(title), body },

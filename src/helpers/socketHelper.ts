@@ -673,8 +673,10 @@ const socket = (io: Server) => {
       // Update online status
       const userId = (socket as any).userId
       if (userId) {
+        // Someone signed in on two devices is still online until both close.
+        const stillConnected = (await io.in(String(userId)).fetchSockets()).length > 0
         await User.findByIdAndUpdate(userId, {
-          isOnline: false,
+          ...(stillConnected ? {} : { isOnline: false }),
           lastActive: new Date(),
         })
       }

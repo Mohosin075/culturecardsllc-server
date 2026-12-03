@@ -13,6 +13,7 @@ import { TradeSettlementServices } from './tradeSettlement.service'
 import { TradeFulfillment } from './tradeFulfillment.service'
 import { nextTradeCode } from './tradeCode'
 import { USER_ROLES } from '../../../enum/user'
+import { emitChatListChanged, emitToUsers } from '../chat/chatPresence'
 
 /** A trade can include several items per side (client #11). */
 export const MAX_ITEMS_PER_SIDE = 10
@@ -191,9 +192,8 @@ const createTradeOffer = async (
           populate: [{ path: 'senderProductId' }, { path: 'receiverProductId' }],
         })
         .lean()
-      socket.emit(`getMessage::${chat._id}`, populatedMsg || createdMsg)
-      if (senderId) socket.emit(`updateChatList::${senderId}`)
-      if (receiverId) socket.emit(`updateChatList::${receiverId}`)
+      emitToUsers([senderId, receiverId], `getMessage::${chat._id}`, populatedMsg || createdMsg)
+      emitChatListChanged([senderId, receiverId])
     }
   }
 
