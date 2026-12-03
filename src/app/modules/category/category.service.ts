@@ -6,6 +6,7 @@ import { Category } from './category.model'
 import { IPaginationOptions } from '../../../interfaces/pagination'
 import { paginationHelper } from '../../../helpers/paginationHelper'
 import { AREIS_CATEGORIES } from './category.seed'
+import { escapeRegex } from '../../../helpers/escapeRegex'
 
 const createCategory = async (payload: ICategory) => {
   const existingCategory = await Category.findOne({ name: payload.name })
@@ -45,8 +46,8 @@ const getAllCategories = async (
   if (searchTerm) {
     andConditions.push({
       $or: [
-        { name: { $regex: searchTerm, $options: 'i' } },
-        { description: { $regex: searchTerm, $options: 'i' } },
+        { name: { $regex: escapeRegex(searchTerm), $options: 'i' } },
+        { description: { $regex: escapeRegex(searchTerm), $options: 'i' } },
       ],
     })
   }
@@ -143,7 +144,7 @@ const getSingleCategory = async (id: string) => {
   if (Types.ObjectId.isValid(id)) {
     result = await Category.findById(id).populate('parent').lean()
   } else {
-    result = await Category.findOne({ name: { $regex: `^${id}$`, $options: 'i' } })
+    result = await Category.findOne({ name: { $regex: `^${escapeRegex(id)}$`, $options: 'i' } })
       .populate('parent')
       .lean()
   }

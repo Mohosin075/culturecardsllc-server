@@ -13,6 +13,7 @@ import { IPaginationOptions } from '../../../interfaces/pagination'
 import { paginationHelper } from '../../../helpers/paginationHelper'
 import { USER_ROLES } from '../../../enum/user'
 import { SellerServices } from '../seller/seller.service'
+import { escapeRegex } from '../../../helpers/escapeRegex'
 
 /** A trade-only listing that is not a giveaway — no money changes hands. */
 const isTradeOnlyListing = (p: Partial<IProduct>): boolean =>
@@ -143,7 +144,7 @@ const getAllProducts = async (
   const query: any = {}
 
   if (searchTerm) {
-    const safe = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const safe = escapeRegex(searchTerm)
     query.$or = [
       { title: { $regex: safe, $options: 'i' } },
       { description: { $regex: safe, $options: 'i' } },
@@ -155,7 +156,7 @@ const getAllProducts = async (
       query.category = category
     } else {
       const categoryDoc = await Category.findOne({
-        name: { $regex: `^${category}$`, $options: 'i' },
+        name: { $regex: `^${escapeRegex(category)}$`, $options: 'i' },
       }).select('_id')
       if (categoryDoc) {
         query.category = categoryDoc._id

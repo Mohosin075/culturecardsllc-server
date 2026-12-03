@@ -1,4 +1,5 @@
 import { FilterQuery, Query } from 'mongoose'
+import { escapeRegex } from '../../helpers/escapeRegex'
 
 class QueryBuilder<T> {
   public modelQuery: Query<T[], T>
@@ -17,7 +18,7 @@ class QueryBuilder<T> {
           field =>
             ({
               [field]: {
-                $regex: this.query.searchTerm,
+                $regex: escapeRegex(this.query.searchTerm),
                 $options: 'i',
               },
             }) as FilterQuery<T>,

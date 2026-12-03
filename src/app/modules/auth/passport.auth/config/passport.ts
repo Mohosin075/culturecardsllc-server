@@ -1,5 +1,5 @@
 import passport from 'passport'
-import { User } from '../../../user/user.model'
+import { AUTH_FIELDS, User } from '../../../user/user.model'
 import { Strategy as LocalStrategy } from 'passport-local'
 import { USER_ROLES, USER_STATUS } from '../../../../../enum/user'
 
@@ -21,7 +21,7 @@ passport.use(
           email,
           status: { $in: [USER_STATUS.ACTIVE, USER_STATUS.INACTIVE] },
         })
-          .select('+password +authentication')
+          .select(`+password ${AUTH_FIELDS}`)
           .lean()
 
         if (!isUserExist) {

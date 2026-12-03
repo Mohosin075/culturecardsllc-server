@@ -14,6 +14,7 @@ import morgan from 'morgan'
 import helmet from 'helmet'
 import compression from 'compression'
 import rateLimit from 'express-rate-limit'
+import { querySafety } from './app/middleware/querySafety'
 import swaggerDocs from './utils/swagger'
 import { DeepLinkRoutes } from './app/modules/deeplink/deeplink.route'
 import { LegalRoutes } from './app/modules/public/legal.route'
@@ -117,7 +118,8 @@ app.use('/', DeepLinkRoutes)
 app.use('/', LegalRoutes)
 
 // -------------------- API Routes --------------------
-app.use('/api/v1', router)
+// Caps page sizes and strips $-operators from client input (see querySafety).
+app.use('/api/v1', querySafety, router)
 
 // Swagger Documentation
 swaggerDocs(app, Number(config.port))

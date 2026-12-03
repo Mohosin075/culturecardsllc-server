@@ -75,7 +75,8 @@ const UserSchema = new Schema<IUser, UserModel>(
     isOnline: { type: Boolean, default: false },
     lastActive: { type: Date, default: Date.now },
 
-    password: { type: String, minlength: 6 },
+    // Never returned unless a query asks for it with .select('+password').
+    password: { type: String, minlength: 6, select: false },
     roles: {
       type: [String],
       enum: Object.values(USER_ROLES),
@@ -101,16 +102,18 @@ const UserSchema = new Schema<IUser, UserModel>(
       profileStatus: { type: String, default: 'public' },
     },
 
+    // OTP / reset / lockout state: hidden by default. Load it with
+    // .select(AUTH_FIELDS); a bare '+authentication' does NOT include these.
     authentication: {
-      restrictionLeftAt: { type: Date, default: null },
-      resetPassword: { type: Boolean, default: false },
-      wrongLoginAttempts: { type: Number, default: 0 },
-      passwordChangedAt: { type: Date },
-      oneTimeCode: { type: String },
-      latestRequestAt: { type: Date, default: Date.now },
-      expiresAt: { type: Date },
-      requestCount: { type: Number, default: 0 },
-      authType: { type: String, enum: ['createAccount', 'resetPassword'] },
+      restrictionLeftAt: { type: Date, default: null, select: false },
+      resetPassword: { type: Boolean, default: false, select: false },
+      wrongLoginAttempts: { type: Number, default: 0, select: false },
+      passwordChangedAt: { type: Date, select: false },
+      oneTimeCode: { type: String, select: false },
+      latestRequestAt: { type: Date, default: Date.now, select: false },
+      expiresAt: { type: Date, select: false },
+      requestCount: { type: Number, default: 0, select: false },
+      authType: { type: String, enum: ['createAccount', 'resetPassword'], select: false },
     },
     blockedUsers: {
       type: [{ type: Schema.Types.ObjectId, ref: 'User' }],
@@ -160,4 +163,10 @@ UserSchema.statics.isPasswordMatched = async function (
 }
 
 // ------------------ MODEL ------------------
+/** Select string that loads every hidden authentication sub-field. */
+export const AUTH_FIELDS = [
+  'restrictionLeftAt', 'resetPassword', 'wrongLoginAttempts', 'passwordChangedAt',
+  'oneTimeCode', 'latestRequestAt', 'expiresAt', 'requestCount', 'authType',
+].map(f => `+authentication.${f}`).join(' ')
+
 export const User = model<IUser, UserModel>('User', UserSchema)

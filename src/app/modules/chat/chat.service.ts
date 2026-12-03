@@ -5,6 +5,7 @@ import { USER_ROLES, USER_STATUS } from '../../../enum/user'
 import { User } from '../user/user.model'
 import { IChat } from './chat.interface'
 import { Chat } from './chat.model'
+import { escapeRegex } from '../../../helpers/escapeRegex'
 
 const createChatToDB = async (payload: any): Promise<IChat> => {
   const [userA, userB] = payload
@@ -96,7 +97,7 @@ const getChatFromDB = async (user: any, search: string): Promise<any> => {
       $match: {
         'participants.0': { $exists: true },
         ...(search && {
-          'participants.name': { $regex: search, $options: 'i' },
+          'participants.name': { $regex: escapeRegex(search), $options: 'i' },
         }),
       },
     },

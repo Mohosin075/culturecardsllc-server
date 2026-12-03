@@ -1,8 +1,11 @@
 import { IPaginationOptions } from '../interfaces/pagination'
+import { MAX_STAFF_LIMIT } from '../app/middleware/querySafety'
 
 const calculatePagination = (options: IPaginationOptions) => {
-  const page = Number(options.page || 1)
-  const limit = Number(options.limit || 10)
+  // Whole numbers ≥ 1; the request guard (querySafety) applies the real caps,
+  // this only stops NaN or a negative skip if a caller passes odd values.
+  const page = Math.max(1, Math.floor(Number(options.page)) || 1)
+  const limit = Math.min(MAX_STAFF_LIMIT, Math.max(1, Math.floor(Number(options.limit)) || 10))
 
   const skip = (page - 1) * limit
 

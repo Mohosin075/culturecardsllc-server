@@ -18,6 +18,7 @@ import { TradeOffer } from '../trade/trade.model'
 import { Review } from '../review/review.model'
 import { Follow } from '../follow/follow.model'
 import { LiveStream } from '../auction/auction.model'
+import { escapeRegex } from '../../../helpers/escapeRegex'
 
 const getUserStats = async (userId: string) => {
   const tradesCount = await TradeOffer.countDocuments({
@@ -179,7 +180,7 @@ const getAllUsers = async (
     searchConditions.push({
       $or: userFilterableFields.map(field => ({
         [field]: {
-          $regex: searchTerm.trim(),
+          $regex: escapeRegex(searchTerm.trim()),
           $options: 'i',
         },
       })),
@@ -216,7 +217,7 @@ const getAllUsers = async (
       .skip(skip)
       .limit(limit)
       .sort(sortBy ? { [sortBy]: sortOrder } : { createdAt: -1 })
-      .select('-password -authentication -__v')
+      .select('-password -__v')
       .lean(),
     User.countDocuments(whereConditions),
   ])
@@ -323,7 +324,8 @@ const deactivateProfile = async (
 }
 
 // Never sent to anyone, not even the owner or staff.
-const SECRET_USER_FIELDS = '-password -authentication -deviceToken'
+// authentication.* is hidden by the schema (naming it here would collide).
+const SECRET_USER_FIELDS = '-password -deviceToken'
 // Private to the owner and staff: hidden when someone else views a profile.
 const PRIVATE_USER_FIELDS =
   ' -email -phone -contact -shipFromAddress -settings -blockedUsers -stripeCustomerId' +
@@ -391,7 +393,7 @@ export const getProfile = async (user: JwtPayload) => {
     _id: user.userId,
     status: { $nin: [USER_STATUS.DELETED] },
   })
-    .select('-authentication -password -__v')
+    .select('-password -__v')
     .lean()
 
   if (!isUserExist) {

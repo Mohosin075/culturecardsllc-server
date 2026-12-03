@@ -1,5 +1,5 @@
 import { StatusCodes } from 'http-status-codes'
-import { User } from '../../user/user.model'
+import { AUTH_FIELDS, User } from '../../user/user.model'
 import { AuthHelper } from '../auth.helper'
 import ApiError from '../../../../errors/ApiError'
 import { USER_ROLES, USER_STATUS } from '../../../../enum/user'
@@ -119,7 +119,7 @@ const customLogin = async (payload: ILoginData): Promise<IAuthResponse> => {
     ...query,
     status: { $in: [USER_STATUS.ACTIVE, USER_STATUS.INACTIVE] },
   })
-    .select('+password +authentication')
+    .select(`+password ${AUTH_FIELDS}`)
     .lean()
   if (!isUserExist) {
     throw new ApiError(
@@ -153,7 +153,7 @@ const adminLogin = async (payload: ILoginData): Promise<IAuthResponse> => {
   const isUserExist = await User.findOne({
     ...query,
   })
-    .select('+password +authentication')
+    .select(`+password ${AUTH_FIELDS}`)
     .lean()
   if (!isUserExist) {
     throw new ApiError(
@@ -273,7 +273,7 @@ const resetPassword = async (resetToken: string, payload: IResetPassword) => {
   }
 
   const isUserExist = await User.findById(isTokenExist.user)
-    .select('+authentication')
+    .select(AUTH_FIELDS)
     .lean()
 
   if (!isUserExist) {
@@ -341,7 +341,7 @@ const verifyAccount = async (
     ...searchCriteria,
     status: { $nin: [USER_STATUS.DELETED] },
   })
-    .select('+password +authentication')
+    .select(`+password ${AUTH_FIELDS}`)
     .lean()
 
   if (!isUserExist) {
@@ -578,7 +578,7 @@ const resendOtp = async (
   const isUserExist = await User.findOne({
     ...query,
     status: { $in: [USER_STATUS.ACTIVE, USER_STATUS.INACTIVE] },
-  }).select('+authentication')
+  }).select(AUTH_FIELDS)
   if (!isUserExist) {
     throw new ApiError(
       StatusCodes.BAD_REQUEST,

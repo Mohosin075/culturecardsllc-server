@@ -25,6 +25,7 @@ import { Payment } from '../payment/payment.model'
 import config from '../../../config'
 import { io } from '../../../server'
 import { sendPushNotification } from '../../../helpers/pushnotificationHelper'
+import { escapeRegex } from '../../../helpers/escapeRegex'
 
 const createNotification = async (
   payload: CreateNotificationDto,
@@ -278,7 +279,7 @@ const getAllNotifications = async (
     andConditions.push({
       $or: notificationSearchableFields.map(field => ({
         [field]: {
-          $regex: searchTerm,
+          $regex: escapeRegex(searchTerm),
           $options: 'i',
         },
       })),

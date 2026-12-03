@@ -20,6 +20,7 @@ import { MarketplaceCharge } from './marketplaceCharge'
 import { WebhookService } from './webhook.service'
 import { emailHelper } from '../../../helpers/emailHelper'
 import { generatePDFInvoice } from '../../../helpers/invoiceHelper'
+import { escapeRegex } from '../../../helpers/escapeRegex'
 
 /** The stored customer belongs to other Stripe keys, or was deleted. */
 const isMissingCustomer = (err: any) =>
@@ -556,7 +557,7 @@ const getAllPayments = async (
     andConditions.push({
       $or: paymentSearchableFields.map(field => ({
         [field]: {
-          $regex: searchTerm,
+          $regex: escapeRegex(searchTerm),
           $options: 'i',
         },
       })),
