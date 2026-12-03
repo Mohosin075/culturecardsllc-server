@@ -145,6 +145,10 @@ ProductSchema.index({ boostedUntil: -1, createdAt: -1 })
 ProductSchema.index({ status: 1, allowTrade: 1, estValue: 1 })
 ProductSchema.index({ title: 'text', description: 'text' })
 
+// Performance Phase 2 (docs/PERFORMANCE_AUDIT.md section 6): additive, non-unique.
+ProductSchema.index({ createdAt: -1 }) // default feed: newest first (its $ne filter can't use other indexes)
+ProductSchema.index({ sellerId: 1, createdAt: -1 }) // my products / seller page
+
 export const Product = model<IProduct>('Product', ProductSchema)
 export default Product
 

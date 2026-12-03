@@ -157,6 +157,9 @@ subscriptionSchema.statics.findByStripeId = function (
   return this.findOne({ stripeSubscriptionId }).populate(['userId', 'planId'])
 }
 
+// Performance Phase 2 (docs/PERFORMANCE_AUDIT.md section 6): additive, non-unique.
+subscriptionSchema.index({ lastWebhookEventId: 1 }, { sparse: true }) // dedup check on every Stripe event
+
 export const Subscription = model<ISubscription, SubscriptionModel>(
   'Subscription',
   subscriptionSchema,
