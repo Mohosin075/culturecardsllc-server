@@ -240,6 +240,8 @@ const getWinners = async (slug?: string, viewerRole?: string) => {
     status: 'won',
   })
     // Public endpoint: everyone sees names; only staff see contact details (to ship the prize).
+    // The entry itself also stores the email it was made with.
+    .select(staff ? '' : '-email')
     .populate('userId', staff ? 'name fullName email profile username address phone' : 'name fullName profile username')
     .sort({ wonAt: -1 })
 
