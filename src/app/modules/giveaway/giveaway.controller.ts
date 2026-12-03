@@ -62,7 +62,7 @@ const drawWinner = catchAsync(async (req: Request, res: Response) => {
 
 const getWinners = catchAsync(async (req: Request, res: Response) => {
   const slug = req.query.slug as string | undefined
-  const result = await GiveawayService.getWinners(slug)
+  const result = await GiveawayService.getWinners(slug, (req as any).user?.role)
 
   sendResponse(res, {
     statusCode: StatusCodes.OK,

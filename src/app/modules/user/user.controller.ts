@@ -87,7 +87,8 @@ const deactivateProfile = catchAsync(async (req: Request, res: Response) => {
 
 const getUserById = catchAsync(async (req: Request, res: Response) => {
   const { userId } = req.params
-  const result = await UserServices.getUserById(userId)
+  // Public route has no req.user; that viewer only gets the public profile.
+  const result = await UserServices.getUserById(userId, (req as any).user)
   sendResponse(res, {
     statusCode: StatusCodes.OK,
     success: true,

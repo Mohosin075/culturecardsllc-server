@@ -322,11 +322,26 @@ const deactivateProfile = async (
   return 'User deactivated successfully.'
 }
 
-const getUserById = async (userId: string): Promise<any> => {
+// Never sent to anyone, not even the owner or staff.
+const SECRET_USER_FIELDS = '-password -authentication -deviceToken'
+// Private to the owner and staff: hidden when someone else views a profile.
+const PRIVATE_USER_FIELDS =
+  ' -email -phone -contact -shipFromAddress -settings -blockedUsers -stripeCustomerId' +
+  ' -stripeConnectedAccountId -trialUsed -subscribe -timezone -promoCode -referredByPartnerId'
+
+const getUserById = async (
+  userId: string,
+  viewer?: { userId?: string; role?: string },
+): Promise<any> => {
+  const role = String(viewer?.role || '').toUpperCase()
+  const fullView =
+    role === 'ADMIN' || role === 'SUPER_ADMIN' || String(viewer?.userId || '') === String(userId)
   const isUserExist = await User.findOne({
     _id: userId,
     status: { $nin: [USER_STATUS.DELETED] },
-  }).lean()
+  })
+    .select(SECRET_USER_FIELDS + (fullView ? '' : PRIVATE_USER_FIELDS))
+    .lean()
   if (!isUserExist) {
     throw new ApiError(StatusCodes.NOT_FOUND, 'User not found.')
   }

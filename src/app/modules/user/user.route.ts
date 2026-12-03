@@ -1,7 +1,7 @@
 import express from 'express'
 import { UserController } from './user.controller'
 import validateRequest from '../../middleware/validateRequest'
-import auth from '../../middleware/auth'
+import auth, { optionalAuth } from '../../middleware/auth'
 import { USER_ROLES } from '../../../enum/user'
 
 import {
@@ -97,7 +97,7 @@ router
     UserController.getAllUsers,
   )
 
-router.get('/public/:userId', UserController.getUserById)
+router.get('/public/:userId', optionalAuth, UserController.getUserById)
 
 router
   .route('/:userId')

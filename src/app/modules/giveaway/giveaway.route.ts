@@ -1,6 +1,6 @@
 import express from 'express'
 import { GiveawayController } from './giveaway.controller'
-import auth from '../../middleware/auth'
+import auth, { optionalAuth } from '../../middleware/auth'
 import { USER_ROLES } from '../../../enum/user'
 
 const router = express.Router()
@@ -20,7 +20,7 @@ router.get(
 
 // Public info
 router.get('/config', GiveawayController.getConfig)
-router.get('/winners', GiveawayController.getWinners)
+router.get('/winners', optionalAuth, GiveawayController.getWinners)
 
 // Draw & Random Pool endpoints (Admin / Super Admin / Seller)
 router.get(

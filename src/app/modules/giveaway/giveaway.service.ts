@@ -230,7 +230,8 @@ const drawLiveWinner = async (
   return updatedWinner
 }
 
-const getWinners = async (slug?: string) => {
+const getWinners = async (slug?: string, viewerRole?: string) => {
+  const staff = ['ADMIN', 'SUPER_ADMIN'].includes(String(viewerRole || '').toUpperCase())
   const activeConfig = await getActiveConfig()
   const targetSlug = slug || activeConfig.slug || 'michael-vick-jersey-2026'
 
@@ -238,7 +239,8 @@ const getWinners = async (slug?: string) => {
     giveawaySlug: targetSlug,
     status: 'won',
   })
-    .populate('userId', 'name fullName email profile username address phone')
+    // Public endpoint: everyone sees names; only staff see contact details (to ship the prize).
+    .populate('userId', staff ? 'name fullName email profile username address phone' : 'name fullName profile username')
     .sort({ wonAt: -1 })
 
   return winners
