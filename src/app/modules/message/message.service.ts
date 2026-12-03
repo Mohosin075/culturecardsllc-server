@@ -90,6 +90,8 @@ const sendMessageToDB = async (
         senderName,
         messagePreview: preview,
       },
+      undefined,
+      `chat-${String(data.chatId)}`,
     ).catch(err => console.error('Failed to send chat push notification:', err))
   }
 

@@ -146,7 +146,7 @@ const createTradeOffer = async (
   if (receiverUser?.deviceToken) {
     sendPushNotification(
       receiverUser.deviceToken,
-      'New Offer Received 🎁',
+      'New offer received',
       `You received an offer: ${summary}.`,
       { type: 'NEW_TRADE_OFFER', tradeOfferId: offer._id.toString() },
     ).catch(err => console.error('Push error:', err))
@@ -331,7 +331,7 @@ const acceptTradeOffer = async (
   if (senderUser?.deviceToken) {
     await sendPushNotification(
       senderUser.deviceToken,
-      'Trade Accepted 🤝',
+      'Offer accepted',
       `Trade ${tradeCode} was accepted. Pay your fee and shipping to get it moving.`,
       { type: 'TRADE_ACCEPTED', tradeOfferId: offer._id.toString() },
     ).catch(() => {/* non-blocking */})
@@ -393,7 +393,7 @@ const declineTradeOffer = async (
   if (notifyUser?.deviceToken) {
     await sendPushNotification(
       notifyUser.deviceToken,
-      withdrawn ? 'Offer Withdrawn' : 'Trade Declined ❌',
+      withdrawn ? 'Offer Withdrawn' : 'Offer declined',
       withdrawn ? 'A trade offer you received was withdrawn.' : 'Your trade offer was declined.',
       { type: 'TRADE_DECLINED', tradeOfferId: offer._id.toString() },
     ).catch(() => {/* non-blocking */})

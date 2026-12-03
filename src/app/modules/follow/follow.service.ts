@@ -67,7 +67,7 @@ const getFollowers = async (userId: string, paginationOptions: IPaginationOption
       .skip(skip)
       .limit(limit)
       .sort({ [sortBy]: sortOrder })
-      .populate('followerId', 'name fullName email image profile')
+      .populate('followerId', 'name fullName username image profile')
       .lean(),
     Follow.countDocuments({ followingId: userId }),
   ])
@@ -91,7 +91,7 @@ const getFollowing = async (userId: string, paginationOptions: IPaginationOption
       .skip(skip)
       .limit(limit)
       .sort({ [sortBy]: sortOrder })
-      .populate('followingId', 'name fullName email image profile')
+      .populate('followingId', 'name fullName username image profile')
       .lean(),
     Follow.countDocuments({ followerId: userId }),
   ])

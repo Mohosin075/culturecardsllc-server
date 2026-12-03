@@ -16,6 +16,8 @@ import { initializeOrderShipping } from '../../../helpers/shippingHelper'
 import { TradeVoteServices } from '../trade/tradeVote.service'
 import { PartnerService } from '../partner/partner.service'
 import { notifySellerOfNewOrder } from '../order/order.service'
+import { NotificationType } from '../notification/notification.interface'
+import { notifyUser } from '../notification/notify'
 
 /** ARIES's application fee on a Stripe payment intent, in dollars. */
 const platformFeeOf = (paymentIntent: unknown): number => {
@@ -315,6 +317,16 @@ const handleCheckoutSessionCompleted = async (
         await job().catch(err => console.error('Post-payment notify failed:', err))
       }
 
+      if (purchaseType === 'auction_win' && meta.winnerId) {
+        notifyUser(
+          meta.winnerId,
+          'Payment confirmed',
+          'Thanks! Your auction win is paid. The seller will ship it soon.',
+          NotificationType.PAYMENT_SUCCESS,
+          { productId: meta.productId },
+        )
+      }
+
       // Send confirmation email
       await emailHelper.sendEmail({
         to: payment.userEmail,
@@ -484,6 +496,7 @@ const handlePaymentFailure = async (
       }).session(mongoSession)
     }
 
+    const alreadyFailed = payment?.status === 'failed'
     if (payment) {
       payment.status = 'failed'
       payment.metadata = { ...payment.metadata, ...paymentIntent }
@@ -491,6 +504,16 @@ const handlePaymentFailure = async (
     }
 
     await mongoSession.commitTransaction()
+
+    if (payment && !alreadyFailed && (payment as any).userId) {
+      notifyUser(
+        (payment as any).userId,
+        "Payment didn't go through",
+        'Your card was declined or the payment was not completed. Open My purchases to try again.',
+        NotificationType.PAYMENT_FAILED,
+        { paymentId: payment._id.toString() },
+      )
+    }
   } catch (error) {
     await mongoSession.abortTransaction()
     throw error

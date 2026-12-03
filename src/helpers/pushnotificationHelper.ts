@@ -13,18 +13,32 @@ admin.initializeApp({
 
 type NotificationData = { [key: string]: string }
 
+/**
+ * Push titles read like a sentence: no trailing emoji (some phones show them
+ * as empty boxes) and no ALL-CAPS chat labels such as "LABEL READY".
+ */
+export const cleanPushTitle = (title: string): string => {
+  let t = (title || '').replace(/[\s\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{2600}-\u{27BF}]+$/u, '').trim()
+  if (t && t === t.toUpperCase() && /[A-Z]/.test(t)) {
+    t = t.charAt(0) + t.slice(1).toLowerCase()
+    t = t.replace(/\baries\b/gi, 'ARIES')
+  }
+  return t || 'ARIES'
+}
+
 export const sendPushNotification = async (
   deviceToken: string,
   title: string,
   body: string,
   data: NotificationData,
   icon?: string,
+  threadId?: string,
 ) => {
   console.log('Sending push notification to:', deviceToken)
   console.log('Notification data:', data)
   const message: admin.messaging.Message = {
     token: deviceToken,
-    notification: { title, body },
+    notification: { title: cleanPushTitle(title), body },
     data,
     android: {
       priority: 'high',
@@ -42,6 +56,8 @@ export const sendPushNotification = async (
         aps: {
           sound: 'default',
           'mutable-content': 1,
+          // Notifications with the same thread (one chat) stack together.
+          ...(threadId && { 'thread-id': threadId }),
         },
       },
     },

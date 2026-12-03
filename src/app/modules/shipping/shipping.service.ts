@@ -10,6 +10,7 @@ import { LiveStream } from '../auction/auction.model'
 import { OrderServices } from '../order/order.service'
 import { hasDeliveryAddress } from '../order/orderAddress'
 import { NotificationServices } from '../notification/notification.service'
+import { notifyUser } from '../notification/notify'
 import {
   NotificationChannel,
   NotificationPriority,
@@ -489,6 +490,13 @@ const buyLabelForOrder = async (
         },
         $push: { 'trackingDetails.journeyUpdates': labelCreated },
       },
+    )
+    notifyUser(
+      order.buyerId,
+      'Your order is packed',
+      `The seller bought a ${serviceLabel(label.carrier, label.service)} label. You'll get tracking updates once it ships.`,
+      NotificationType.ORDER_UPDATE,
+      { orderId: String(order._id), deliveryStatus: 'pending' },
     )
     return order
   } finally {

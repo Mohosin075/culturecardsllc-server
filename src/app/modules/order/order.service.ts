@@ -20,6 +20,7 @@ import {
   NotificationType,
 } from '../notification/notification.interface'
 import { MarketplaceCharge } from '../payment/marketplaceCharge'
+import { notifyUser } from '../notification/notify'
 import { runInTransaction } from '../trade/tradeTransaction'
 
 /** How long a seller has to hand the parcel over before the order auto-cancels. */
@@ -493,17 +494,36 @@ const updateOrderJourney = async (
     })
   }
 
-  if (buyerUser && buyerUser.deviceToken) {
-    try {
-      await sendPushNotification(
-        buyerUser.deviceToken,
-        `Order Update: ${journeyUpdate.status}`,
-        `Your package: ${journeyUpdate.description}. Location: ${journeyUpdate.location || 'N/A'}`,
-        { type: 'ORDER_UPDATE', orderId: (order as any)._id.toString() },
-      )
-    } catch (err) {
-      console.error('FCM Push notification dispatch failed:', err)
-    }
+  // Saved to both people's Notifications lists and pushed.
+  const item = (order.productId as any)?.title ? `"${(order.productId as any).title}"` : 'your order'
+  const meta = { orderId: (order as any)._id.toString(), deliveryStatus }
+  const where = journeyUpdate.location ? ` (${journeyUpdate.location})` : ''
+  const buyerText: Record<string, [string, string]> = {
+    shipped: ['Your order shipped', `${item} is on its way${where}.`],
+    delivered: ['Delivered', `${item} was delivered. Enjoy, and leave the seller a review.`],
+    cancelled: [
+      'Order cancelled',
+      order.paymentStatus === 'refunded'
+        ? `${item} was cancelled and your payment was refunded.`
+        : `${item} was cancelled.`,
+    ],
+    pending: ['Order update', `${item}: ${journeyUpdate.description}${where}`],
+  }
+  const [buyerTitle, buyerBody] = buyerText[deliveryStatus] ?? buyerText.pending
+  notifyUser(buyerUserId, buyerTitle, buyerBody, NotificationType.ORDER_UPDATE, meta)
+
+  // The seller hears about the steps they did not take themselves.
+  const sellerActed = requester && String(order.sellerId) === requester.userId
+  if (!sellerActed && (deliveryStatus === 'delivered' || deliveryStatus === 'cancelled')) {
+    notifyUser(
+      order.sellerId,
+      deliveryStatus === 'delivered' ? 'Order delivered' : 'Order cancelled',
+      deliveryStatus === 'delivered'
+        ? `${item} reached the buyer.`
+        : `${item} was cancelled${order.paymentStatus === 'refunded' ? ' and the buyer was refunded' : ''}.`,
+      NotificationType.ORDER_UPDATE,
+      meta,
+    )
   }
 
   return order

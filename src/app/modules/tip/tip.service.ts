@@ -386,7 +386,7 @@ const _broadcastTipSuccess = async (data: {
     if (seller?.deviceToken) {
       await sendPushNotification(
         seller.deviceToken,
-        'New Tip Received! 💛',
+        'New tip received',
         `${senderName} tipped you $${amount.toFixed(2)} on "${stream.title}"!`,
         {
           type: 'live_tip',

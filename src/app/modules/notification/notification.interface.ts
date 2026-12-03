@@ -37,6 +37,10 @@ export enum NotificationType {
   NEW_REVIEW = 'NEW_REVIEW',
   NEW_ORDER = 'NEW_ORDER',
   ORDER_UPDATE = 'ORDER_UPDATE',
+  REFUND_UPDATE = 'REFUND_UPDATE',
+  SELLER_UPDATE = 'SELLER_UPDATE',
+  OUTBID = 'OUTBID',
+  DISPUTE = 'DISPUTE',
 }
 
 export enum NotificationChannel {

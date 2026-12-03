@@ -165,7 +165,7 @@ export class NotificationIntegration {
     try {
       await NotificationServices.createNotification({
         userId: winnerId,
-        title: 'Auction Won! 🏆',
+        title: 'Auction won',
         content: `Congratulations! You won the auction for "${productName}" with a bid of $${bidAmount}.`,
         type: NotificationType.AUCTION_WON,
         channel: NotificationChannel.PUSH,
@@ -194,7 +194,7 @@ export class NotificationIntegration {
 
       await NotificationServices.createNotification({
         userId: followingId,
-        title: 'New Follower! 👤',
+        title: 'New follower',
         content: show
           ? `${followerName} followed you from your live stream “${show.title}”.`
           : `${followerName} started following you.`,
@@ -231,7 +231,7 @@ export class NotificationIntegration {
         try {
           await NotificationServices.createNotification({
             userId: f.followerId,
-            title: 'Live Now! 🎥',
+            title: 'Live now',
             content: `${sellerName} is live now: "${streamTitle}". Tap to join!`,
             type: NotificationType.STREAM_LIVE,
             channel: NotificationChannel.PUSH,
@@ -267,7 +267,7 @@ export class NotificationIntegration {
 
       await NotificationServices.createNotification({
         userId: revieweeId,
-        title: 'New Review Received ⭐️',
+        title: 'New review',
         content: `${reviewerName} left you a ${rating}-star review.`,
         type: NotificationType.NEW_REVIEW,
         channel: NotificationChannel.PUSH,
@@ -296,7 +296,7 @@ export class NotificationIntegration {
         try {
           await NotificationServices.createNotification({
             userId: saved.userId as any,
-            title: 'Show Starting Soon! ⏰',
+            title: 'Show starting soon',
             content: `"${streamTitle}" by ${sellerName} starts in 15 minutes! Get ready to join!`,
             type: NotificationType.STREAM_LIVE,
             channel: NotificationChannel.PUSH,

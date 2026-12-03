@@ -9,6 +9,8 @@ import { User } from '../user/user.model'
 import { LiveStream } from '../auction/auction.model'
 import { Product } from '../product/product.model'
 import { SellerApplication } from './seller.model'
+import { NotificationType } from '../notification/notification.interface'
+import { notifyUser } from '../notification/notify'
 import {
   ISellerApplication,
   ISellerOnboardingState,
@@ -552,6 +554,15 @@ const approveApplication = async (
   user.activeRole = USER_ROLES.SELLER
   await user.save()
   io?.to(userId).emit('seller-onboarding-updated')
+  notifyUser(
+    userId,
+    restoringAccess ? 'Selling access restored' : 'You can sell on ARIES now',
+    restoringAccess
+      ? 'Your seller account is active again. You can list items and go live.'
+      : 'Your seller application was approved. List your first item or go live.',
+    NotificationType.SELLER_UPDATE,
+    { status: 'approved' },
+  )
 
   return buildOnboardingState(application, stripeExempt)
 }
@@ -600,6 +611,15 @@ const removeSellerAccess = async (userId: string, adminId: string, reason: strin
   }
 
   io?.to(userId).emit('seller-onboarding-updated')
+  notifyUser(
+    userId,
+    'Selling access removed',
+    reason
+      ? `ARIES removed your selling access: ${reason}`
+      : 'ARIES removed your selling access. Contact support if you think this is a mistake.',
+    NotificationType.SELLER_UPDATE,
+    { status: 'removed' },
+  )
 }
 
 const rejectApplication = async (
@@ -629,6 +649,15 @@ const rejectApplication = async (
   }
 
   io?.to(userId).emit('seller-onboarding-updated')
+  notifyUser(
+    userId,
+    'Seller application not approved',
+    reason
+      ? `Your seller application was not approved: ${reason}`
+      : 'Your seller application was not approved. You can update it and apply again.',
+    NotificationType.SELLER_UPDATE,
+    { status: 'rejected' },
+  )
   return buildOnboardingState(application)
 }
 

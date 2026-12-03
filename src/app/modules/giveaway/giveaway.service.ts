@@ -6,6 +6,8 @@ import ApiError from '../../../errors/ApiError'
 import { StatusCodes } from 'http-status-codes'
 import { User } from '../user/user.model'
 import { Types } from 'mongoose'
+import { NotificationType } from '../notification/notification.interface'
+import { notifyUser } from '../notification/notify'
 
 
 const enterGiveaway = async (userId: string) => {
@@ -215,6 +217,15 @@ const drawLiveWinner = async (
     },
     { new: true },
   ).populate('userId', 'name fullName email profile address phone username')
+
+  const winnerUser = (updatedWinner as any)?.userId
+  notifyUser(
+    winnerUser?._id ?? winnerUser,
+    'You won the giveaway',
+    `You were drawn as the winner of ${activeConfig.title || 'the ARIES giveaway'}. We'll contact you about delivery.`,
+    NotificationType.SYSTEM_ALERT,
+    { giveawaySlug: slug, ...(streamId && { streamId: String(streamId) }) },
+  )
 
   return updatedWinner
 }

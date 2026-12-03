@@ -9,6 +9,8 @@ import { Payment } from '../payment/payment.model'
 import { Product } from '../product/product.model'
 import { DisputeRecord, RefundRequest } from './refund.model'
 import { IRefundReason, IRefundRequest } from './refund.interface'
+import { NotificationType } from '../notification/notification.interface'
+import { notifyUser } from '../notification/notify'
 
 /** Stripe only accepts its own small set of reason codes. */
 const toStripeReason = (
@@ -82,7 +84,7 @@ const createRefundRequest = async (
     )
   }
 
-  return RefundRequest.create({
+  const request = await RefundRequest.create({
     orderId: order._id,
     buyerId: order.buyerId,
     sellerId: order.sellerId,
@@ -92,6 +94,15 @@ const createRefundRequest = async (
     requestedAmount: requested,
     status: 'pending',
   })
+
+  notifyUser(
+    order.sellerId,
+    'Refund requested',
+    `A buyer asked for a $${requested.toFixed(2)} refund on one of your orders. ARIES will review it.`,
+    NotificationType.REFUND_UPDATE,
+    { orderId: String(order._id), refundRequestId: request._id.toString(), status: 'pending' },
+  )
+  return request
 }
 
 /** The buyer's own requests, newest first. */
@@ -266,6 +277,21 @@ const approveRefundRequest = async (
     ).catch(() => undefined)
   }
 
+  const meta = { orderId: String(order._id), refundRequestId: request._id.toString(), status: 'approved' }
+  notifyUser(
+    request.buyerId,
+    'Refund approved',
+    `$${amount.toFixed(2)} is on its way back to your card. It can take 5 to 10 business days to show.`,
+    NotificationType.REFUND_UPDATE,
+    meta,
+  )
+  notifyUser(
+    request.sellerId,
+    'Order refunded',
+    `ARIES refunded $${amount.toFixed(2)} to the buyer of one of your orders.`,
+    NotificationType.REFUND_UPDATE,
+    meta,
+  )
   return request
 }
 
@@ -291,6 +317,13 @@ const rejectRefundRequest = async (
   request.reviewedAt = new Date()
   await request.save()
 
+  notifyUser(
+    request.buyerId,
+    'Refund request declined',
+    note ? `Your refund request was declined: ${note}` : 'Your refund request was declined.',
+    NotificationType.REFUND_UPDATE,
+    { orderId: request.orderId?.toString(), refundRequestId: request._id.toString(), status: 'rejected' },
+  )
   return request
 }
 
@@ -320,6 +353,7 @@ const recordDisputeFromWebhook = async (
     : null
 
   const isClosed = ['won', 'lost', 'warning_closed'].includes(dispute.status)
+  const isNew = !(await DisputeRecord.exists({ stripeDisputeId: dispute.id }))
 
   await DisputeRecord.findOneAndUpdate(
     { stripeDisputeId: dispute.id },
@@ -346,6 +380,16 @@ const recordDisputeFromWebhook = async (
     },
     { upsert: true, new: true },
   )
+
+  if (isNew && order?.sellerId) {
+    notifyUser(
+      order.sellerId,
+      'A buyer disputed a payment',
+      `The buyer's bank opened a $${(dispute.amount / 100).toFixed(2)} dispute on one of your orders. Check your Stripe dashboard to respond.`,
+      NotificationType.DISPUTE,
+      { orderId: String(order._id) },
+    )
+  }
 }
 
 const listDisputesForAdmin = async (

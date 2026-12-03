@@ -21,6 +21,7 @@ import { Chat } from '../chat/chat.model'
 import { Message } from '../message/message.model'
 import { NotificationIntegration } from '../notification/notification.integration'
 import { NotificationServices } from '../notification/notification.service'
+import { notifyUser } from '../notification/notify'
 import { NotificationType, NotificationChannel, NotificationPriority } from '../notification/notification.interface'
 import { Payment } from '../payment/payment.model'
 import { PartnerService } from '../partner/partner.service'
@@ -549,6 +550,24 @@ const placeBidSecure = async (
     })
   }
 
+  // Tell the bidder who just lost the lead, so they can bid again even if
+  // they left the show.
+  const previousBidder = currentState.highestBidderId?.toString()
+  if (previousBidder && previousBidder !== String(bidderId)) {
+    const title = (updatedAuction.productId as any)?.title
+    notifyUser(
+      previousBidder,
+      "You've been outbid",
+      `Someone bid $${updatedAuction.currentBid}${title ? ` on "${title}"` : ''}. Bid again before the timer ends.`,
+      NotificationType.OUTBID,
+      {
+        streamId: updatedAuction.streamId?.toString(),
+        auctionItemId: String(updatedAuction._id),
+        currentBid: updatedAuction.currentBid,
+      },
+    )
+  }
+
   return updatedAuction
 }
 
@@ -997,7 +1016,7 @@ const completeAuction = async (
   // Send Push Notification to winner for manual checkout
   NotificationServices.createNotification({
     userId: auctionItem.highestBidderId.toString(),
-    title: 'Auction Won! 🏆',
+    title: 'Auction won',
     content: `Congratulations! You won the auction for "${product.title}" for $${auctionItem.currentBid}. Please complete your payment.`,
     type: NotificationType.AUCTION_WON,
     channel: NotificationChannel.PUSH,
@@ -1341,7 +1360,7 @@ const runStreamGiveawayItem = async (
     const orderId = (giveawayOrder as any)._id.toString()
     NotificationServices.createNotification({
       userId: winnerData.id,
-      title: 'You won a giveaway! 🎁',
+      title: 'You won a giveaway',
       content: needsAddress
         ? `You won "${payload.itemTitle}". Add your delivery address so the seller can ship it.`
         : `You won "${payload.itemTitle}". It ships to your saved address.`,
