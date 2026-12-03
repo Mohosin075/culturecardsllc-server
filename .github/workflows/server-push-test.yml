@@ -1,0 +1,66 @@
+name: Server check - send one test push
+
+# Run by hand from the Actions tab with an account's email. Sends ONE test
+# push to that account's saved device token using the server's own Firebase
+# credentials, and prints Firebase's answer (the error code says whether the
+# APNs key, the token or the app is at fault). Changes no data and never
+# prints the token or any secret. Also shows the last push lines from the API log.
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: 'Email of the account to send the test push to'
+        required: true
+        type: string
+
+jobs:
+  push-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send a test push from the server
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          TARGET_EMAIL: ${{ inputs.email }}
+        with:
+          host: ${{ secrets.SERVER_HOST || '34.225.44.39' }}
+          username: ${{ secrets.SERVER_USER || 'ubuntu' }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: 22
+          envs: TARGET_EMAIL
+          script: |
+            cd /var/www/culturecardsllc-server
+            echo "== recent push lines in the API log (tokens masked)"
+            pm2 logs culturecards-api --lines 3000 --nostream 2>/dev/null \
+              | grep -E 'Sending push|Successfully sent|Error sending|messaging/|Failed to send push' \
+              | sed -E 's/[A-Za-z0-9_:-]{60,}/<token>/g' | tail -15
+            echo "== test push"
+            node -e '
+              require("dotenv").config();
+              const mongoose = require("mongoose");
+              const admin = require("firebase-admin");
+              (async () => {
+                const sa = JSON.parse(Buffer.from(process.env.FIREBASE_SERVICE_ACCOUNT_BASE64, "base64").toString("utf8"));
+                console.log("firebase project:", sa.project_id);
+                admin.initializeApp({ credential: admin.credential.cert(sa) });
+                await mongoose.connect(process.env.DATABASE_URL);
+                const u = await mongoose.connection.db.collection("users").findOne(
+                  { email: process.env.TARGET_EMAIL.toLowerCase().trim() },
+                  { projection: { deviceToken: 1, "settings.pushNotification": 1, updatedAt: 1 } });
+                if (!u) { console.log("no account with that email"); process.exit(0); }
+                const t = u.deviceToken || "";
+                console.log("device token saved:", t ? "yes (" + t.length + " chars, ends " + t.slice(-6) + ")" : "NO");
+                console.log("push setting:", u.settings && u.settings.pushNotification, "| profile updated:", u.updatedAt);
+                if (!t) process.exit(0);
+                try {
+                  const id = await admin.messaging().send({
+                    token: t,
+                    notification: { title: "ARIES test", body: "Push notifications are working." },
+                    apns: { headers: { "apns-priority": "10" }, payload: { aps: { sound: "default" } } },
+                  });
+                  console.log("SENT OK:", id.split("/").pop());
+                } catch (e) {
+                  console.log("SEND FAILED:", e.code || "", "-", e.message);
+                }
+                process.exit(0);
+              })().catch(e => { console.log("script error:", e.message); process.exit(1); });
+            '
