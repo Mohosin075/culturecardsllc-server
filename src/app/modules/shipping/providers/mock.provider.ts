@@ -150,6 +150,7 @@ export const mockShippingProvider: ShippingProvider = {
       trackingCode,
       labelUrl: `/uploads/labels/${fileName}`,
       cost: rate.amount,
+      test: true,
     }
   },
 

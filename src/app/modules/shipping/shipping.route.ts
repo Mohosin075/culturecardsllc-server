@@ -35,6 +35,14 @@ router.post(
   ShippingControllers.quoteRates,
 )
 
+// The buyer adds or fixes the delivery address before the order ships.
+router.patch(
+  '/orders/:orderId/address',
+  auth(...ANY_USER),
+  validateRequest(ShippingValidations.setOrderAddressZodSchema),
+  ShippingControllers.setOrderDeliveryAddress,
+)
+
 // The seller buys the label for a paid order.
 router.post(
   '/orders/:orderId/label',

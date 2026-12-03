@@ -196,6 +196,7 @@ export const easypostShippingProvider: ShippingProvider = {
       labelUrl: shipment.postage_label?.label_url,
       cost: Number(shipment.selected_rate?.rate ?? 0),
       trackerId: shipment.tracker?.id,
+      test: shipment.mode === 'test',
     }
   },
 

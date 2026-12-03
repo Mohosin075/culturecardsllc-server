@@ -31,8 +31,15 @@ const buyLabelZodSchema = z.object({
   }),
 })
 
+const setOrderAddressZodSchema = z.object({
+  body: addressSchema.extend({
+    name: z.string({ required_error: 'Name is required.' }).trim().min(1).max(100),
+  }),
+})
+
 export const ShippingValidations = {
   setShipFromZodSchema,
+  setOrderAddressZodSchema,
   quoteRatesZodSchema,
   buyLabelZodSchema,
 }

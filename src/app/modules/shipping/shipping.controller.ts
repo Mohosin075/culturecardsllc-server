@@ -48,6 +48,21 @@ const quoteRates = catchAsync(async (req: Request, res: Response) => {
   })
 })
 
+const setOrderDeliveryAddress = catchAsync(async (req: Request, res: Response) => {
+  const user = req.user as JwtPayload
+  const result = await ShippingServices.setOrderDeliveryAddress(
+    user,
+    req.params.orderId,
+    req.body,
+  )
+  sendResponse(res, {
+    statusCode: StatusCodes.OK,
+    success: true,
+    message: 'Delivery address saved.',
+    data: result,
+  })
+})
+
 const buyLabelForOrder = catchAsync(async (req: Request, res: Response) => {
   const user = req.user as JwtPayload
   const result = await ShippingServices.buyLabelForOrder(
@@ -91,5 +106,6 @@ export const ShippingControllers = {
   quoteRates,
   buyLabelForOrder,
   voidLabelForOrder,
+  setOrderDeliveryAddress,
   simulateTrackingStep,
 }

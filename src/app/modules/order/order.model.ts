@@ -123,6 +123,7 @@ const OrderSchema = new Schema<IOrder>(
       trackingStatus: { type: String },
       purchasedAt: { type: Date },
       refundedAt: { type: Date },
+      test: { type: Boolean },
     },
     spinWheelPrize: {
       type: String,

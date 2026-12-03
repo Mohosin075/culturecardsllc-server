@@ -288,6 +288,7 @@ export const shippoShippingProvider: ShippingProvider = {
       trackingCode: transaction.tracking_number,
       labelUrl: await saveLabel(transaction.label_url, transaction.tracking_number),
       cost: Number(rate.amount ?? 0),
+      test: transaction.test === true,
     }
   },
 

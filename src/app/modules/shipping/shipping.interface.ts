@@ -51,6 +51,8 @@ export type PurchasedLabel = {
   /** Dollars actually paid for the label. */
   cost: number
   trackerId?: string
+  /** A test-mode label (mock, or a provider's test key): not real postage. */
+  test?: boolean
 }
 
 export type TrackingStatus =

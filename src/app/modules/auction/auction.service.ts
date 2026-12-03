@@ -1,5 +1,5 @@
 import crypto from 'crypto'
-import { savedDeliveryAddress } from '../order/orderAddress'
+import { hasDeliveryAddress, savedDeliveryAddress } from '../order/orderAddress'
 import { StatusCodes } from 'http-status-codes'
 import ApiError from '../../../errors/ApiError'
 import { LiveStream, AuctionItem } from './auction.model'
@@ -1287,10 +1287,11 @@ const runStreamGiveawayItem = async (
   }
 
   // $0 order so the winner's prize ships like any purchase
+  const winnerAddress = savedDeliveryAddress(winnerUser)
+  const needsAddress = !hasDeliveryAddress(winnerAddress)
   let giveawayOrder = null
   if (giveawayProduct) {
     try {
-      const addr: any = winnerUser.address || {}
       const giveawayPayload: any = {
         buyerId: winnerUser._id,
         sellerId: stream.sellerId,
@@ -1300,13 +1301,9 @@ const runStreamGiveawayItem = async (
         purchaseType: 'auction_win',
         paymentStatus: 'paid',
         deliveryStatus: 'pending',
-        shippingAddress: {
-          street: addr.presentAddress || 'Pending — winner to confirm',
-          city: addr.city || 'Pending',
-          state: addr.state || 'Pending',
-          postalCode: addr.postalCode || 'Pending',
-          country: addr.country || 'US',
-        },
+        // The winner's saved address, or "N/A" fields they fill in from the
+        // order page; no label can be bought for an address that is not real.
+        shippingAddress: winnerAddress,
         amountDetails: {
           itemSubtotal: 0,
           shipping: 0,
@@ -1340,11 +1337,27 @@ const runStreamGiveawayItem = async (
     buyerId: winnerData.id,
     timestamp: new Date(),
   })
+  if (giveawayOrder) {
+    const orderId = (giveawayOrder as any)._id.toString()
+    NotificationServices.createNotification({
+      userId: winnerData.id,
+      title: 'You won a giveaway! 🎁',
+      content: needsAddress
+        ? `You won "${payload.itemTitle}". Add your delivery address so the seller can ship it.`
+        : `You won "${payload.itemTitle}". It ships to your saved address.`,
+      type: NotificationType.ORDER_UPDATE,
+      channel: NotificationChannel.PUSH,
+      priority: NotificationPriority.HIGH,
+      metadata: { orderId, streamId, needsAddress: String(needsAddress) },
+      actionUrl: `/orders/${orderId}`,
+      actionText: needsAddress ? 'Add address' : 'View order',
+    }).catch(err => console.error('Failed to notify giveaway winner:', err))
+  }
   io.to(winnerData.id).emit('giveaway-won', {
     streamId,
     prizeName: payload.itemTitle,
     orderId: (giveawayOrder as any)?._id?.toString() || null,
-    needsAddress: !winnerUser.address?.presentAddress,
+    needsAddress,
   })
 
   return {
@@ -1552,6 +1565,9 @@ const getShowShipments = async (streamId: string, sellerId: string) => {
         labelUrl: root.shippingLabelUrl,
         trackingNumber: root.trackingDetails?.trackingNumber,
         deliveryStatus: root.deliveryStatus,
+        // No order in the box has a real address yet (a giveaway the winner
+        // has not filled in): the label waits for the buyer.
+        needsAddress: !items.some(order => hasDeliveryAddress(order.shippingAddress)),
         total: items.reduce((sum, order) => sum + Math.round((order.amountDetails?.totalPaid || 0) * 100), 0) / 100,
         items: items.map(order => {
           const product = order.productId as any

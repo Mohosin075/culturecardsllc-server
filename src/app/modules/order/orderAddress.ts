@@ -27,3 +27,16 @@ export const savedDeliveryAddress = (user: any) => {
     country: profile?.country || 'US',
   }
 }
+
+const PLACEHOLDER = /^(n\/a|pending\b.*|0+)$/i
+
+/**
+ * True when an order's delivery address is complete enough to buy a label
+ * for: street, city, state and ZIP all filled with real values (not the
+ * "N/A" / "Pending" placeholders an auction win or giveaway starts with).
+ */
+export const hasDeliveryAddress = (a: any): boolean =>
+  ['street', 'city', 'state', 'postalCode'].every(key => {
+    const value = String(a?.[key] ?? '').trim()
+    return value.length > 0 && !PLACEHOLDER.test(value)
+  })

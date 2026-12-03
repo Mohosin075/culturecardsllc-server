@@ -8,6 +8,13 @@ import { Product } from '../product/product.model'
 import { Order } from '../order/order.model'
 import { LiveStream } from '../auction/auction.model'
 import { OrderServices } from '../order/order.service'
+import { hasDeliveryAddress } from '../order/orderAddress'
+import { NotificationServices } from '../notification/notification.service'
+import {
+  NotificationChannel,
+  NotificationPriority,
+  NotificationType,
+} from '../notification/notification.interface'
 import { IDeliveryStatus, IJourneyUpdate } from '../order/order.interface'
 import { IShipFromAddress } from '../user/user.interface'
 import { getShippingProvider } from './providers'
@@ -119,9 +126,7 @@ const orderAddressToShippingAddress = (
   a: any,
   name?: string,
 ): ShippingAddress | null => {
-  if (!a?.street || a.street === 'N/A' || !a.postalCode || a.postalCode === '00000') {
-    return null
-  }
+  if (!hasDeliveryAddress(a)) return null
   return {
     name,
     street1: a.street,
@@ -167,6 +172,106 @@ const quoteRatesForProduct = async (input: {
     parcel,
     rates: [...quote.rates].sort((a, b) => a.amount - b.amount),
   }
+}
+
+/**
+ * The buyer adds or fixes the delivery address on their order before it ships
+ * (a giveaway or auction win starts with "N/A" when nothing was saved). The
+ * carrier checks it first. In a show, every unshipped order of this buyer from
+ * that show goes in one box, so they all get the address. If the buyer has no
+ * saved address yet, this one is saved for their next win.
+ */
+const setOrderDeliveryAddress = async (
+  user: JwtPayload,
+  orderId: string,
+  input: Omit<ShippingAddress, 'company' | 'email'>,
+) => {
+  if (!Types.ObjectId.isValid(orderId)) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, 'Invalid order id.')
+  }
+  const order = await Order.findById(orderId)
+  if (!order) throw new ApiError(StatusCodes.NOT_FOUND, 'Order not found.')
+  if (String(order.buyerId) !== String(user.userId)) {
+    throw new ApiError(StatusCodes.FORBIDDEN, 'Only the buyer can change the delivery address.')
+  }
+  if (order.deliveryStatus !== 'pending') {
+    throw new ApiError(StatusCodes.BAD_REQUEST, 'This order has already shipped or was cancelled.')
+  }
+  if (order.shipment?.shipmentId && !order.shipment.refundedAt) {
+    throw new ApiError(
+      StatusCodes.CONFLICT,
+      'The seller already made the shipping label. Message the seller to change the address.',
+    )
+  }
+
+  const verification = await getShippingProvider().verifyAddress({
+    ...input,
+    country: input.country || 'US',
+  })
+  if (!verification.valid || !verification.address) {
+    throw new ApiError(
+      StatusCodes.BAD_REQUEST,
+      verification.errors.join(' ') || 'This address could not be verified.',
+    )
+  }
+  const a = verification.address
+  const shippingAddress = {
+    street: [a.street1, a.street2].filter(Boolean).join(', '),
+    city: a.city,
+    state: a.state,
+    postalCode: a.zip,
+    country: a.country || 'US',
+  }
+
+  const filter: Record<string, unknown> = order.streamId
+    ? {
+        streamId: order.streamId,
+        sellerId: order.sellerId,
+        buyerId: order.buyerId,
+        deliveryStatus: 'pending',
+        $or: [
+          { 'shipment.shipmentId': { $exists: false } },
+          { 'shipment.refundedAt': { $exists: true } },
+        ],
+      }
+    : { _id: order._id }
+  await Order.updateMany(filter, { $set: { shippingAddress } })
+
+  const buyer = await User.findById(user.userId).select('shipFromAddress fullName name').lean()
+  if (!(buyer as any)?.shipFromAddress?.street1) {
+    await User.updateOne(
+      { _id: user.userId },
+      {
+        $set: {
+          shipFromAddress: {
+            name: input.name || (buyer as any)?.fullName || (buyer as any)?.name,
+            street1: a.street1,
+            street2: a.street2,
+            city: a.city,
+            state: a.state,
+            zip: a.zip,
+            country: a.country || 'US',
+            phone: input.phone,
+            verifiedAt: new Date(),
+          },
+        },
+      },
+    )
+  }
+
+  NotificationServices.createNotification({
+    userId: String(order.sellerId),
+    title: 'Delivery address added',
+    content: `${(buyer as any)?.fullName || (buyer as any)?.name || 'The buyer'} added their delivery address. You can make the label now.`,
+    type: NotificationType.ORDER_UPDATE,
+    channel: NotificationChannel.PUSH,
+    priority: NotificationPriority.MEDIUM,
+    metadata: { orderId: String(order._id) },
+    actionUrl: order.streamId ? `/sell/shows/${order.streamId}` : '/sell/sold',
+    actionText: 'Ship it',
+  }).catch(err => console.error('Failed to notify seller of new address:', err))
+
+  return Order.findById(orderId)
 }
 
 // ── Labels ──────────────────────────────────────────────────────────────────
@@ -291,8 +396,15 @@ const buyLabelForOrder = async (
         'Add your shipping address before buying a label.',
       )
     }
+    let deliveryAddress: any = order.shippingAddress
+    if (!hasDeliveryAddress(deliveryAddress) && showGroup) {
+      // One box per buyer: a giveaway may lack the address their paid win has.
+      const siblings = await Order.find(showGroup).select('shippingAddress').lean()
+      deliveryAddress =
+        siblings.map(item => item.shippingAddress).find(hasDeliveryAddress) ?? deliveryAddress
+    }
     const to = orderAddressToShippingAddress(
-      order.shippingAddress,
+      deliveryAddress,
       (buyer as any)?.fullName || (buyer as any)?.name,
     )
     if (!to) {
@@ -345,6 +457,7 @@ const buyLabelForOrder = async (
       trackerId: label.trackerId,
       trackingStatus: 'pre_transit',
       purchasedAt: new Date(),
+      test: label.test || provider.name === 'mock',
     }
     order.shippingLabelUrl = label.labelUrl
     order.shippingWeight = Number((parcel.weightOz / 16).toFixed(2))
@@ -598,6 +711,7 @@ export const ShippingServices = {
   quoteRatesForProduct,
   buyLabelForOrder,
   voidLabelForOrder,
+  setOrderDeliveryAddress,
   applyTrackingUpdate,
   handleTrackingWebhook,
   simulateTrackingStep,

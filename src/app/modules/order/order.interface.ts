@@ -25,6 +25,8 @@ export type IOrderShipment = {
   purchasedAt: Date
   /** Set when an unused label was voided. */
   refundedAt?: Date
+  /** Bought in test mode: printable, but not real postage. */
+  test?: boolean
 }
 
 export type IOrder = {
