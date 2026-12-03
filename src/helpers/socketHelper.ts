@@ -7,7 +7,13 @@ import { jwtHelper } from './jwtHelper'
 import config from '../config'
 import { Secret } from 'jsonwebtoken'
 import { Types } from 'mongoose'
-import { markChatSeen, markDeliveredOnConnect, relayTyping } from '../app/modules/chat/chatPresence'
+import {
+  broadcastPresence,
+  getPresenceFor,
+  markChatSeen,
+  markDeliveredOnConnect,
+  relayTyping,
+} from '../app/modules/chat/chatPresence'
 
 /**
  * Verify the JWT sent in the socket handshake (auth.token, query.token or
@@ -146,7 +152,25 @@ const socket = (io: Server) => {
       markDeliveredOnConnect(authenticatedUserId).catch(err => {
         console.error(colors.red('Failed to mark messages delivered:'), err)
       })
+      // First device to connect: their chat partners now see "Active now".
+      io.in(authenticatedUserId)
+        .fetchSockets()
+        .then(sockets => {
+          if (sockets.length <= 1) return broadcastPresence(authenticatedUserId, true, new Date())
+        })
+        .catch(() => {})
     }
+
+    // Chat header asks whether the other person is active.
+    socket.on('presence-get', async (data: { userId?: string }) => {
+      const requesterId = (socket as any).userId
+      const targetId = String(data?.userId || '')
+      if (!requesterId || !targetId) return
+      try {
+        const presence = await getPresenceFor(String(requesterId), targetId)
+        if (presence) socket.emit('user-presence', presence)
+      } catch {}
+    })
 
     // Chat: "typing…" indicator. Relayed only to the other people in the chat.
     socket.on('chat-typing', (data: { chatId?: string; typing?: boolean }) => {
@@ -675,10 +699,13 @@ const socket = (io: Server) => {
       if (userId) {
         // Someone signed in on two devices is still online until both close.
         const stillConnected = (await io.in(String(userId)).fetchSockets()).length > 0
+        const lastActive = new Date()
         await User.findByIdAndUpdate(userId, {
           ...(stillConnected ? {} : { isOnline: false }),
-          lastActive: new Date(),
+          lastActive,
         })
+        // Last device closed: partners now see "Active just now", then "Active 4m ago"…
+        if (!stillConnected) broadcastPresence(String(userId), false, lastActive).catch(() => {})
       }
 
       // Republish the viewer count if they left a stream room unexpectedly

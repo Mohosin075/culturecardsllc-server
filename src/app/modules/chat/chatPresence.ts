@@ -1,6 +1,7 @@
 import { Types } from 'mongoose'
 import { Chat } from './chat.model'
 import { Message } from '../message/message.model'
+import { User } from '../user/user.model'
 
 /**
  * Live chat signals: "seen" ticks and the "typing…" indicator.
@@ -137,5 +138,43 @@ export const relayTyping = async (
   if (!io) return
   for (const other of entry.others) {
     io.to(other).emit('chat-typing', { chatId, userId: String(userId), typing })
+  }
+}
+
+// ─── "Active now" / "Active 4m ago" ──────────────────────────────────────────
+// Presence is only shared with people you have a chat with.
+
+/** Everyone who shares at least one chat with this user. */
+const chatPartners = async (userId: string): Promise<string[]> => {
+  if (!Types.ObjectId.isValid(userId)) return []
+  const ids = await Chat.distinct('participants', { participants: userId })
+  return ids.map(String).filter(id => id !== String(userId))
+}
+
+/** Tell this user's chat partners they came online or went offline. */
+export const broadcastPresence = async (userId: string, isOnline: boolean, lastActive: Date) => {
+  const partners = await chatPartners(userId)
+  if (partners.length === 0) return
+  emitToUsers(partners, 'user-presence', {
+    userId: String(userId),
+    isOnline,
+    lastActive: lastActive.toISOString(),
+  })
+}
+
+/** A chat screen asks for its partner's current status. */
+export const getPresenceFor = async (requesterId: string, targetId: string) => {
+  if (!Types.ObjectId.isValid(targetId) || !Types.ObjectId.isValid(requesterId)) return null
+  const shared = await Chat.exists({ participants: { $all: [requesterId, targetId] } })
+  if (!shared) return null
+  const user = await User.findById(targetId).select('isOnline lastActive').lean()
+  if (!user) return null
+  // The DB flag can be stale after a server restart; the live sockets are the truth.
+  const io = getIo()
+  const live = io ? (await io.in(String(targetId)).fetchSockets()).length > 0 : !!(user as any).isOnline
+  return {
+    userId: String(targetId),
+    isOnline: live,
+    lastActive: (user as any).lastActive ? new Date((user as any).lastActive).toISOString() : null,
   }
 }
