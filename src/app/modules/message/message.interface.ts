@@ -8,6 +8,7 @@ export type IMessage = {
   text?: string
   image?: string
   file?: string
+  delivered?: boolean
   seen: boolean
   messageType?: IMessageType
   metadata?: {

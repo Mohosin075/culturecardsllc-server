@@ -25,6 +25,11 @@ const messageSchema = new Schema<IMessage, MessageModel>(
       type: String,
       required: false,
     },
+    // Reached the receiver's phone (they were online, or came online later).
+    delivered: {
+      type: Boolean,
+      default: false,
+    },
     seen: {
       type: Boolean,
       default: false,

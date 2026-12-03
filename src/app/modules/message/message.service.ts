@@ -6,6 +6,7 @@ import { StatusCodes } from 'http-status-codes'
 import { User } from '../user/user.model'
 import { Chat } from '../chat/chat.model'
 import { sendPushNotification } from '../../../helpers/pushnotificationHelper'
+import { markChatSeen } from '../chat/chatPresence'
 
 const sendMessageToDB = async (
   userId: string,
@@ -50,8 +51,20 @@ const sendMessageToDB = async (
 
   const sender = await User.findById(data.sender).select('name fullName')
 
+  // Delivered straight away when the receiver has the app open somewhere;
+  // otherwise it flips when they next connect (see chatPresence).
+  const ioForPresence = (global as any).io
+  let receiverOnline = false
+  try {
+    receiverOnline = ioForPresence
+      ? (await ioForPresence.in(String(receiverId)).fetchSockets()).length > 0
+      : false
+  } catch {
+    receiverOnline = false
+  }
+
   // save to DB
-  const response = await Message.create(data)
+  const response = await Message.create({ ...data, delivered: receiverOnline })
 
   // Update Chat's updatedAt to bring it to the top
   await Chat.findByIdAndUpdate(data.chatId, {
@@ -102,30 +115,8 @@ const getMessageFromDB = async (
   chatId: string,
   user: any,
 ): Promise<IMessage[]> => {
-  // Find messages that will be marked as seen to identify the sender
-  const unreadMessages = await Message.find({
-    chatId,
-    sender: { $ne: user.userId },
-    seen: false,
-  })
-
-  if (unreadMessages.length > 0) {
-    // Mark messages as seen when chat is opened
-    await Message.updateMany(
-      { chatId, sender: { $ne: user.userId }, seen: false },
-      { $set: { seen: true } },
-    )
-
-    // Notify the senders that their messages were seen
-    const io = (global as any).io
-    if (io) {
-      // For each unique sender of the unread messages, notify them
-      const senders = [...new Set(unreadMessages.map(m => m.sender.toString()))]
-      senders.forEach(senderId => {
-        io.emit(`updateChatList::${senderId}`)
-      })
-    }
-  }
+  // Opening a chat marks the other side's messages as seen and tells them live.
+  await markChatSeen(String(chatId), String(user.userId))
 
   const messages = await Message.find({ chatId })
     .sort({ createdAt: -1 })

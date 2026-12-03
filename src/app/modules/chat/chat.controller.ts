@@ -5,6 +5,7 @@ import { StatusCodes } from 'http-status-codes'
 import { ChatService } from './chat.service'
 import { Message } from '../message/message.model'
 import { JwtPayload } from 'jsonwebtoken'
+import { markChatSeen } from './chatPresence'
 
 const createChat = catchAsync(async (req: Request, res: Response) => {
   const user = req.user as JwtPayload
@@ -50,14 +51,7 @@ const markChatAsRead = catchAsync(async (req: Request, res: Response) => {
   const user = req.user as JwtPayload
   const chatId = req.params.id || req.body?.chatId
   if (chatId) {
-    await Message.updateMany(
-      { chatId, sender: { $ne: user.userId }, seen: false },
-      { $set: { seen: true } },
-    )
-    const io = (global as any).io
-    if (io) {
-      io.emit(`updateChatList::${user.userId}`)
-    }
+    await markChatSeen(String(chatId), String(user.userId))
   }
 
   sendResponse(res, {

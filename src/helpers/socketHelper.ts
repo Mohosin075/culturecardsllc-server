@@ -7,6 +7,7 @@ import { jwtHelper } from './jwtHelper'
 import config from '../config'
 import { Secret } from 'jsonwebtoken'
 import { Types } from 'mongoose'
+import { markChatSeen, markDeliveredOnConnect, relayTyping } from '../app/modules/chat/chatPresence'
 
 /**
  * Verify the JWT sent in the socket handshake (auth.token, query.token or
@@ -141,7 +142,29 @@ const socket = (io: Server) => {
       }).catch(err => {
         console.error(colors.red('Failed to mark user online:'), err)
       })
+      // Messages that arrived while they were away are now delivered.
+      markDeliveredOnConnect(authenticatedUserId).catch(err => {
+        console.error(colors.red('Failed to mark messages delivered:'), err)
+      })
     }
+
+    // Chat: "typing…" indicator. Relayed only to the other people in the chat.
+    socket.on('chat-typing', (data: { chatId?: string; typing?: boolean }) => {
+      const userId = (socket as any).userId
+      const chatId = String(data?.chatId || '')
+      if (!userId || !chatId) return
+      relayTyping(chatId, String(userId), data?.typing !== false).catch(() => {})
+    })
+
+    // Chat: the reader has the chat open and saw the messages.
+    socket.on('chat-seen', (data: { chatId?: string }) => {
+      const userId = (socket as any).userId
+      const chatId = String(data?.chatId || '')
+      if (!userId || !chatId) return
+      markChatSeen(chatId, String(userId)).catch(err => {
+        console.error(colors.red('Failed to mark chat seen:'), err)
+      })
+    })
 
     // 1. Notification room registration (kept for backwards compatibility).
     // The client-sent id is ignored unless it matches the verified token.
