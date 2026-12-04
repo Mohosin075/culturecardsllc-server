@@ -11,7 +11,7 @@ import { Payment } from '../payment/payment.model'
 import { Category } from '../category/category.model'
 import { IPaginationOptions } from '../../../interfaces/pagination'
 import { paginationHelper } from '../../../helpers/paginationHelper'
-import { USER_ROLES } from '../../../enum/user'
+import { USER_ROLES, USER_STATUS } from '../../../enum/user'
 import { SellerServices } from '../seller/seller.service'
 import { escapeRegex } from '../../../helpers/escapeRegex'
 
@@ -149,6 +149,28 @@ const getAllProducts = async (
       { title: { $regex: safe, $options: 'i' } },
       { description: { $regex: safe, $options: 'i' } },
     ]
+
+    // A buyer may type the seller's name or @handle instead of the item's.
+    // Match sellers on name, full name or username and include their
+    // listings. Capped so a one-letter search stays cheap; deleted accounts
+    // never match.
+    const handle = escapeRegex(searchTerm.trim().replace(/^@/, ''))
+    if (handle.length >= 2) {
+      const sellers = await User.find({
+        $or: [
+          { name: { $regex: handle, $options: 'i' } },
+          { fullName: { $regex: handle, $options: 'i' } },
+          { username: { $regex: handle, $options: 'i' } },
+        ],
+        status: { $nin: [USER_STATUS.DELETED, null] },
+      })
+        .select('_id')
+        .limit(50)
+        .lean()
+      if (sellers.length > 0) {
+        query.$or.push({ sellerId: { $in: sellers.map(s => s._id) } })
+      }
+    }
   }
 
   if (category) {
