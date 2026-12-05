@@ -381,6 +381,96 @@ const createPaymentIntent = async (
     const userData = await User.findById(user.userId)
     if (!userData) throw new ApiError(StatusCodes.NOT_FOUND, 'User not found')
 
+    // ── Buying an item with a saved card ("1-Tap" in the app) ─────────────
+    // Same rules as every other sale: a direct charge on the seller's Stripe
+    // account in USD, AREIS's cut taken as the application fee, and the item
+    // price read from the product rather than trusted from the request.
+    // This path used to charge the platform account in EUR with no fee and
+    // nothing for the seller.
+    const product = candidateProductIds.length
+      ? await Product.findOne({ _id: { $in: candidateProductIds } }).select(
+          'sellerId buyNowPrice estValue status stock isTradeOnly',
+        )
+      : null
+    if (product) {
+      if (product.status !== 'active' || Number(product.stock ?? 1) <= 0) {
+        throw new ApiError(StatusCodes.CONFLICT, 'Sorry, this item is no longer available.')
+      }
+      if (String(product.sellerId) === String(user.userId)) {
+        throw new ApiError(StatusCodes.BAD_REQUEST, 'You cannot buy your own item.')
+      }
+      const itemSubtotal = Number(product.buyNowPrice || product.estValue || 0)
+      if (payableAmount + 0.005 < itemSubtotal) {
+        throw new ApiError(StatusCodes.BAD_REQUEST, 'Payment amount is lower than the item price.')
+      }
+      const payable = await MarketplaceCharge.findPayableConnectedAccount(String(product.sellerId))
+      if (!payable) {
+        throw new ApiError(
+          StatusCodes.CONFLICT,
+          'This item is unavailable for purchase until the seller enables Stripe payments and payouts.',
+        )
+      }
+      if (!payload.paymentMethodId) {
+        // A new card is entered in the payment sheet, which uses the
+        // checkout session endpoint; this endpoint only does saved cards.
+        throw new ApiError(StatusCodes.BAD_REQUEST, 'Choose a saved card, or pay with a new card at checkout.')
+      }
+
+      const metadata: Record<string, string> = {
+        purchaseType: 'buy_now',
+        productId: String(product._id),
+      }
+      for (const [key, value] of Object.entries((payload.metadata as Record<string, unknown>) || {})) {
+        if (value !== undefined && value !== null && typeof value !== 'object') metadata[key] = String(value)
+      }
+      let charge: Awaited<ReturnType<typeof MarketplaceCharge.chargeSavedCardDirect>> = null
+      try {
+        charge = await MarketplaceCharge.chargeSavedCardDirect({
+          buyerId: String(user.userId),
+          sellerId: String(product.sellerId),
+          totalAmount: payableAmount,
+          itemSubtotal,
+          paymentMethodId: payload.paymentMethodId,
+          metadata,
+        })
+      } catch (error) {
+        if (error instanceof ApiError) throw error
+        const message = (error as { message?: string })?.message
+        throw new ApiError(StatusCodes.PAYMENT_REQUIRED, message || 'Your saved card could not be charged.')
+      }
+      if (!charge) {
+        throw new ApiError(
+          StatusCodes.PAYMENT_REQUIRED,
+          'Your saved card could not be charged. Try another card or pay at checkout.',
+        )
+      }
+
+      await Payment.create({
+        userId: user.userId,
+        orderId: payload.orderId,
+        userEmail: userData.email,
+        amount: payableAmount,
+        currency: 'usd',
+        paymentMethod: 'stripe',
+        paymentIntentId: charge.paymentIntentId,
+        status: 'succeeded',
+        metadata: {
+          ...metadata,
+          sellerId: String(product.sellerId),
+          stripeAccountId: charge.stripeAccountId,
+          platformFeeCents: charge.applicationFeeAmount,
+          usedSavedCard: true,
+        },
+      })
+
+      return {
+        clientSecret: '',
+        paymentIntentId: charge.paymentIntentId,
+        amount: payableAmount,
+        status: 'succeeded',
+      }
+    }
+
     const userEmail = userData.email
 
     const customerId = await getOrCreateStripeCustomer(userData)
@@ -388,7 +478,7 @@ const createPaymentIntent = async (
     // Build PaymentIntent params
     const intentParams: any = {
       amount: Math.round(payableAmount * 100), // Convert to cents
-      currency: 'eur',
+      currency: 'usd',
       customer: customerId,
       metadata: {
         userId: user.userId,
@@ -420,7 +510,7 @@ const createPaymentIntent = async (
       tradeOfferId: payload.tradeOfferId,
       userEmail,
       amount: payableAmount,
-      currency: 'EUR',
+      currency: 'usd',
       paymentMethod: 'stripe',
       paymentIntentId: paymentIntent.id,
       status: paymentIntent.status === 'succeeded' ? 'succeeded' : 'pending',

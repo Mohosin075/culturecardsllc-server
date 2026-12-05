@@ -879,6 +879,7 @@ const completeAuction = async (
 
   let isAutoPaid = false
   let autoPayFeeCents = 0
+  let autoPayAccountId: string | undefined
   let paymentIntentId: string | undefined
 
   // 1. Try automatic off-session charge if the winner has saved card details.
@@ -895,6 +896,8 @@ const completeAuction = async (
         sellerId: auctionSellerId,
         totalAmount: auctionItem.currentBid,
         itemSubtotal: auctionItem.currentBid,
+        // One charge per lot, even if closing is retried.
+        idempotencyKey: `auction-win-${auctionItemId}`,
         metadata: {
           purchaseType: 'auction_win',
           productId: product._id.toString(),
@@ -907,6 +910,7 @@ const completeAuction = async (
         isAutoPaid = true
         paymentIntentId = charge.paymentIntentId
         autoPayFeeCents = charge.applicationFeeAmount || 0
+        autoPayAccountId = charge.stripeAccountId
         console.log(
           `[AUTO-PAY] Direct charge succeeded for Auction:${auctionItemId} on ${charge.stripeAccountId} (platform fee ${charge.applicationFeeAmount}¢)`,
         )
@@ -941,6 +945,8 @@ const completeAuction = async (
       deliveryStatus: 'pending' as const,
       shippingAddress,
       paymentIntentId,
+      // Where the charge lives, so a refund reverses it on the right account.
+      stripeAccountId: autoPayAccountId,
       amountDetails: {
         itemSubtotal: auctionItem.currentBid,
         shipping: 0,

@@ -243,10 +243,22 @@ const createOrder = async (payload: Partial<IOrder>): Promise<IOrder> => {
     // Remembered so the refund path knows where to send the reversal.
     payload.stripeAccountId = located.stripeAccountId || undefined
     const claimedTotal = Number(payload.amountDetails?.totalPaid || 0)
-    if (intent.status === 'succeeded' && intent.amount_received >= Math.round(claimedTotal * 100)) {
+    // A buy-now order is paid only if the charge covers the item's own price
+    // in dollars; the total claimed by the app alone is not enough.
+    const priceCents =
+      payload.purchaseType === 'buy_now'
+        ? Math.round(Number(product.buyNowPrice || product.estValue || 0) * 100)
+        : 0
+    if (
+      intent.status === 'succeeded' &&
+      String(intent.currency).toLowerCase() === 'usd' &&
+      intent.amount_received >= Math.max(Math.round(claimedTotal * 100), priceCents)
+    ) {
       payload.paymentStatus = 'paid'
       if (payload.amountDetails) {
         payload.amountDetails.totalPaid = intent.amount_received / 100
+        // AREIS's real cut, as Stripe took it (0 on platform charges).
+        payload.amountDetails.platformFee = (intent.application_fee_amount || 0) / 100
       }
     }
   }

@@ -282,6 +282,10 @@ export const chargeSavedCardDirect = async (params: {
   sellerId: string
   totalAmount: number
   itemSubtotal: number
+  /** A card the buyer picked. Without one, their default card is used. */
+  paymentMethodId?: string
+  /** Stops a retried request from charging twice. */
+  idempotencyKey?: string
   metadata?: Record<string, string>
 }): Promise<{
   paymentIntentId: string
@@ -297,13 +301,31 @@ export const chargeSavedCardDirect = async (params: {
   const connectedAccountId = await findPayableConnectedAccount(params.sellerId)
   if (!connectedAccountId) return null
 
-  const methods = await stripe.paymentMethods.list({
-    customer: buyer.stripeCustomerId,
-    type: 'card',
-    limit: 1,
-  })
-  const savedCard = methods.data[0]
-  if (!savedCard) return null
+  // The card the buyer picked (it must be theirs), else their default card,
+  // else the first one saved. It used to be the first one saved, which is not
+  // necessarily the card they chose as default.
+  let savedCardId: string | undefined
+  if (params.paymentMethodId) {
+    const picked = await stripe.paymentMethods.retrieve(params.paymentMethodId).catch(() => null)
+    const owner = typeof picked?.customer === 'string' ? picked.customer : picked?.customer?.id
+    if (!picked || owner !== buyer.stripeCustomerId) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, 'That card is not saved on your account.')
+    }
+    savedCardId = picked.id
+  } else {
+    const customer = await stripe.customers.retrieve(buyer.stripeCustomerId)
+    const preferred = (customer as Stripe.Customer)?.invoice_settings?.default_payment_method
+    savedCardId = typeof preferred === 'string' ? preferred : preferred?.id
+    if (!savedCardId) {
+      const methods = await stripe.paymentMethods.list({
+        customer: buyer.stripeCustomerId,
+        type: 'card',
+        limit: 1,
+      })
+      savedCardId = methods.data[0]?.id
+    }
+  }
+  if (!savedCardId) return null
 
   const connectedCustomerId = await getOrCreateConnectedCustomer(
     params.buyerId,
@@ -311,7 +333,7 @@ export const chargeSavedCardDirect = async (params: {
   )
   const clonedPaymentMethodId = await clonePaymentMethodToConnectedAccount({
     platformCustomerId: buyer.stripeCustomerId,
-    paymentMethodId: savedCard.id,
+    paymentMethodId: savedCardId,
     connectedAccountId,
     connectedCustomerId,
   })
@@ -338,7 +360,10 @@ export const chargeSavedCardDirect = async (params: {
         ...params.metadata,
       },
     },
-    { stripeAccount: connectedAccountId },
+    {
+      stripeAccount: connectedAccountId,
+      ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
+    },
   )
 
   if (intent.status !== 'succeeded') return null
