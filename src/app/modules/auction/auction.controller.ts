@@ -97,6 +97,7 @@ const createAuctionItem = catchAsync(async (req: Request, res: Response) => {
       startingBid: req.body.startingBid,
       timerDuration: req.body.timerDuration,
       bidIncrement: req.body.bidIncrement,
+      suddenDeath: req.body.suddenDeath === true,
     },
     user.userId,
   )
@@ -109,7 +110,9 @@ const createAuctionItem = catchAsync(async (req: Request, res: Response) => {
       currentBid: result.currentBid,
       bidIncrement: result.bidIncrement,
       endsAt: result.endsAt,
+      suddenDeath: Boolean((result as any).suddenDeath),
       product: result.productId,
+      serverNow: new Date(),
     })
   }
 

@@ -49,6 +49,7 @@ export type IAuctionItem = {
   timerDuration: number // in seconds
   endsAt?: Date
   spinWheelPrize?: string
+  suddenDeath?: boolean
   createdAt: Date
   updatedAt: Date
 } & Document

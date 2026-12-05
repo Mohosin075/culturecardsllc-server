@@ -179,6 +179,11 @@ const AuctionItemSchema = new Schema<IAuctionItem>(
     spinWheelPrize: {
       type: String,
     },
+    // Sudden death: no extra time for late bids; the top bid at 0:00 wins.
+    suddenDeath: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,
@@ -186,6 +191,8 @@ const AuctionItemSchema = new Schema<IAuctionItem>(
     toObject: { virtuals: true },
   },
 )
+
+AuctionItemSchema.index({ status: 1, endsAt: 1 })
 
 // ── Tell every connected app when a show starts or ends ──────────────────────
 // Shows change status from many places (the host, an admin, a seller being

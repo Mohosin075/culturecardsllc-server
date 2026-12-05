@@ -330,7 +330,7 @@ const socket = (io: Server) => {
         auctionItemId: string
         bidAmount: number
       }) => {
-        const { streamId, auctionItemId, bidAmount } = data
+        const { auctionItemId, bidAmount } = data
 
         // Security: ALWAYS use the authenticated socket userId — never trust client-provided bidderId
         const authenticatedBidderId = (socket as any).userId
@@ -351,26 +351,14 @@ const socket = (io: Server) => {
           }
 
           // Call the secure service that uses Mongoose lock validators and anti-sniping timers
-          const updatedAuction = await AuctionServices.placeBidSecure(
+          await AuctionServices.placeBidSecure(
             auctionItemId,
             authenticatedBidderId,
             bidAmount,
           )
 
-          // Fetch bidder profile for display name in feed
-          const bidderInfo = await User.findById(authenticatedBidderId).select(
-            'name fullName email image photo',
-          )
-
-          // Broadcast updated auction item to stream room
-          io.to(`stream:${streamId}`).emit('new-bid', {
-            streamId,
-            auctionItemId,
-            currentBid: updatedAuction.currentBid,
-            highestBidder: bidderInfo,
-            endsAt: updatedAuction.endsAt,
-          })
-
+          // placeBidSecure already told the room (new-bid), once, to the
+          // lot's own stream room rather than one named by the client.
           console.log(
             colors.green(
               `Bid placed successfully: $${bidAmount} by User:${authenticatedBidderId}`,

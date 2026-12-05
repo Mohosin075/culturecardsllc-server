@@ -288,6 +288,47 @@ const checkoutReturnBase = () =>
 /** Upper limit for a single bid, to stop typos like an extra zero or three. */
 const MAX_BID = 1_000_000
 
+// Auction clock rules. The server owns the clock: it closes every lot itself
+// when the timer ends, and only accepts bids until then.
+const BID_GRACE_MS = 500 // a bid sent at 0:00 still counts if it lands this soon after
+const ANTI_SNIPE_MS = 10_000 // a bid with less than this left resets the clock to it
+const EARLY_CLOSE_WAIT_MS = 5_000 // a host whose clock runs fast is held, not refused
+
+const closeTimers = new Map<string, NodeJS.Timeout>()
+
+/**
+ * Close the lot when its timer runs out. Re-arms itself if a late bid moved
+ * the end. Safe to run on several servers at once: completing is an atomic
+ * claim, so only one of them charges the winner. The close sweeper stays as
+ * the backstop after a restart.
+ */
+function scheduleAuctionClose(auctionItemId: string, endsAt: Date | string) {
+  const existing = closeTimers.get(auctionItemId)
+  if (existing) clearTimeout(existing)
+  const delay = Math.max(0, new Date(endsAt).getTime() + BID_GRACE_MS + 50 - Date.now())
+  if (!Number.isFinite(delay) || delay > 6 * 60 * 60 * 1000) return
+  const timer = setTimeout(async () => {
+    closeTimers.delete(auctionItemId)
+    try {
+      const item = await AuctionItem.findById(auctionItemId).select('status endsAt').lean()
+      if (!item || item.status !== 'active') return
+      if (item.endsAt && new Date(item.endsAt).getTime() + BID_GRACE_MS > Date.now()) {
+        scheduleAuctionClose(auctionItemId, item.endsAt)
+        return
+      }
+      await completeAuction(auctionItemId, 'admin')
+      console.log(`[AuctionClose] Closed auction ${auctionItemId} on time`)
+    } catch (err: any) {
+      // No bids / reserve not met are recorded inside completeAuction.
+      console.log(`[AuctionClose] ${auctionItemId}: ${err?.message}`)
+    }
+  }, delay)
+  timer.unref?.()
+  closeTimers.set(auctionItemId, timer)
+}
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
 const quickStartAuctionItem = async (
   payload: {
     streamId: string
@@ -295,10 +336,11 @@ const quickStartAuctionItem = async (
     startingBid?: number
     timerDuration?: number
     bidIncrement?: number
+    suddenDeath?: boolean
   },
   sellerId: string,
 ): Promise<IAuctionItem> => {
-  const { streamId, productId, startingBid, timerDuration, bidIncrement } = payload
+  const { streamId, productId, startingBid, timerDuration, bidIncrement, suddenDeath } = payload
 
   if (!Types.ObjectId.isValid(streamId) || !Types.ObjectId.isValid(productId)) {
     throw new ApiError(StatusCodes.BAD_REQUEST, 'Invalid Stream ID or Product ID')
@@ -363,6 +405,7 @@ const quickStartAuctionItem = async (
     startingBid: startingBid ?? (product.startingBid || product.buyNowPrice || product.estValue || 0),
     timerDuration: timerDuration || 60,
     bidIncrement: increment,
+    suddenDeath: suddenDeath === true,
   })
 
   return auctionItem
@@ -430,8 +473,12 @@ const createAuctionItem = async (
     io.to(`stream:${rest.streamId.toString()}`).emit('new-auction-item', {
       streamId: rest.streamId.toString(),
       auctionItem: populatedAuction,
+      serverNow: new Date(),
     })
   }
+
+  // The server, not the host's phone, decides when the lot ends.
+  scheduleAuctionClose(String(auction._id), endsAt)
 
   return (populatedAuction || auction) as IAuctionItem
 }
@@ -454,8 +501,8 @@ const placeBidSecure = async (
     throw new ApiError(StatusCodes.BAD_REQUEST, `Auction is not active. Current status: ${currentState.status}`)
   }
 
-  // Timer ended: no more bids (1.5s grace for network latency)
-  if (currentState.endsAt && new Date(currentState.endsAt).getTime() + 1500 < Date.now()) {
+  // Timer ended: no more bids (a short grace for the network)
+  if (currentState.endsAt && new Date(currentState.endsAt).getTime() + BID_GRACE_MS < Date.now()) {
     throw new ApiError(StatusCodes.BAD_REQUEST, 'Bidding has closed for this item.')
   }
 
@@ -501,40 +548,58 @@ const placeBidSecure = async (
   // 1. Atomic: only applies if, at write time, this bid still clears the
   //    rules above. Two buyers bidding at once can't both win, and a slower
   //    lower bid can't overwrite a higher one.
+  //    The timer is checked in the same write, so a bid can never land on a
+  //    lot that has already closed, and the anti-snipe extension is part of
+  //    the same update: a bid with under ANTI_SNIPE_MS left resets the clock
+  //    to ANTI_SNIPE_MS (never shortens it). Sudden-death lots never extend.
+  const now = Date.now()
+  const extendTo = new Date(now + ANTI_SNIPE_MS)
   const updatedAuction = await AuctionItem.findOneAndUpdate(
     {
       _id: new Types.ObjectId(auctionItemId),
       status: 'active',
-      $or: [
-        { highestBidderId: null, currentBid: { $lte: targetBidAmount } },
-        { highestBidderId: { $ne: null }, currentBid: { $lte: targetBidAmount - increment } },
+      $and: [
+        {
+          $or: [
+            { highestBidderId: null, currentBid: { $lte: targetBidAmount } },
+            { highestBidderId: { $ne: null }, currentBid: { $lte: targetBidAmount - increment } },
+          ],
+        },
+        { $or: [{ endsAt: null }, { endsAt: { $gt: new Date(now - BID_GRACE_MS) } }] },
       ],
     },
-    {
-      $set: {
-        currentBid: targetBidAmount,
-        highestBidderId: new Types.ObjectId(bidderId),
+    [
+      {
+        $set: {
+          currentBid: targetBidAmount,
+          highestBidderId: new Types.ObjectId(bidderId),
+          endsAt: {
+            $cond: [
+              { $or: [{ $eq: ['$suddenDeath', true] }, { $eq: [{ $ifNull: ['$endsAt', null] }, null] }] },
+              '$endsAt',
+              { $max: ['$endsAt', extendTo] },
+            ],
+          },
+        },
       },
-    },
+    ],
     { new: true },
   ).populate('productId')
 
   if (!updatedAuction) {
+    const latest = await AuctionItem.findById(auctionItemId).select('status endsAt').lean()
+    const closed =
+      !latest ||
+      latest.status !== 'active' ||
+      (latest.endsAt && new Date(latest.endsAt).getTime() + BID_GRACE_MS < Date.now())
     throw new ApiError(
-      StatusCodes.CONFLICT,
-      'Bid rejected: Someone placed a higher or equal bid first.',
+      closed ? StatusCodes.BAD_REQUEST : StatusCodes.CONFLICT,
+      closed ? 'Bidding has closed for this item.' : 'Bid rejected: Someone placed a higher or equal bid first.',
     )
   }
 
-  // 2. Anti-Sniping Check: If bid placed within last 10 seconds, extend endsAt by 15 seconds
-  const tenSecondsFromNow = new Date(Date.now() + 10000)
-  if (updatedAuction.endsAt && updatedAuction.endsAt < tenSecondsFromNow) {
-    const extendedTime = new Date(updatedAuction.endsAt.getTime() + 15000)
-    await AuctionItem.findByIdAndUpdate(auctionItemId, {
-      $set: { endsAt: extendedTime },
-    })
-    updatedAuction.endsAt = extendedTime
-  }
+  // 2. The server closes the lot when its (possibly extended) timer ends.
+  if (updatedAuction.endsAt) scheduleAuctionClose(String(updatedAuction._id), updatedAuction.endsAt)
 
   // 3. Broadcast new-bid event to all stream room viewers
   if (io && updatedAuction.streamId) {
@@ -547,6 +612,9 @@ const placeBidSecure = async (
       currentBid: updatedAuction.currentBid,
       highestBidder: bidderInfo,
       endsAt: updatedAuction.endsAt,
+      suddenDeath: Boolean((updatedAuction as any).suddenDeath),
+      // The server's clock, so every screen counts down to the same moment.
+      serverNow: new Date(),
     })
   }
 
@@ -676,7 +744,7 @@ const closeOpenAuctions = async (opts: { streamId?: string; graceMs?: number } =
   const open = await AuctionItem.find(filter).select('_id').lean()
   for (const a of open) {
     try {
-      await completeAuction(a._id.toString(), 'admin')
+      await completeAuction(a._id.toString(), 'admin', { force: Boolean(opts.streamId) })
       console.log(`[AuctionClose] Closed auction ${a._id}`)
     } catch (err: any) {
       // No bids / reserve not met mark it failed inside completeAuction;
@@ -690,9 +758,24 @@ const closeOpenAuctions = async (opts: { streamId?: string; graceMs?: number } =
 const completeAuction = async (
   auctionItemId: string,
   requestingUserId: string,
+  opts: { force?: boolean } = {},
 ): Promise<{ checkoutUrl: string; auctionItem: IAuctionItem }> => {
   if (!Types.ObjectId.isValid(auctionItemId)) {
     throw new ApiError(StatusCodes.BAD_REQUEST, 'Invalid Auction Item ID')
+  }
+
+  // The lot ends on the server's clock, not the caller's. A host whose phone
+  // runs a little fast is held until the real end rather than refused; one
+  // that is far off is told the lot is still running (the server closes it).
+  if (!opts.force) {
+    const peek = await AuctionItem.findById(auctionItemId).select('status endsAt').lean()
+    if (peek?.status === 'active' && peek.endsAt) {
+      const wait = new Date(peek.endsAt).getTime() + BID_GRACE_MS - Date.now()
+      if (wait > EARLY_CLOSE_WAIT_MS) {
+        throw new ApiError(StatusCodes.CONFLICT, 'This lot is still running.')
+      }
+      if (wait > 0) await sleep(wait + 50)
+    }
   }
 
   const auctionItem = (await AuctionItem.findById(auctionItemId)
@@ -701,13 +784,6 @@ const completeAuction = async (
 
   if (!auctionItem) {
     throw new ApiError(StatusCodes.NOT_FOUND, 'Auction item not found')
-  }
-
-  if (auctionItem.status !== 'active') {
-    throw new ApiError(
-      StatusCodes.BAD_REQUEST,
-      `Auction cannot be completed. Current status: ${auctionItem.status}`,
-    )
   }
 
   // Authorize FIRST (before any state change): only the stream host can complete
@@ -723,23 +799,59 @@ const completeAuction = async (
     )
   }
 
-  if (!auctionItem.highestBidderId) {
-    // No bids placed: mark as failed
-    auctionItem.status = 'failed'
-    await auctionItem.save()
+  // Already closed by the server's own timer (or a second tap): same answer
+  // as the first close, so the host's screen does not show an error.
+  if (auctionItem.status === 'completed') {
+    return { checkoutUrl: '', auctionItem }
+  }
+  if (auctionItem.status !== 'active') {
     throw new ApiError(
       StatusCodes.BAD_REQUEST,
-      'Auction ended with no bids. Status set to failed.',
+      auctionItem.status === 'failed'
+        ? 'Auction ended with no sale.'
+        : `Auction cannot be completed. Current status: ${auctionItem.status}`,
     )
   }
 
-  // Check reservePrice
-  const product = auctionItem.productId as any
-  if (product.reservePrice && auctionItem.currentBid < product.reservePrice) {
-    auctionItem.status = 'failed'
-    await auctionItem.save()
+  // Atomically claim the lot. The claim also fixes the result: bids are only
+  // accepted while the lot is active and its timer has not run out, so the
+  // winner and price read here are final. Reading them before the claim
+  // could charge an outbid buyer the old price.
+  const claimFilter: Record<string, unknown> = { _id: auctionItem._id, status: 'active' }
+  if (!opts.force) {
+    claimFilter.$or = [{ endsAt: null }, { endsAt: { $lte: new Date(Date.now() - BID_GRACE_MS) } }]
+  }
+  const claimed = await AuctionItem.findOneAndUpdate(
+    claimFilter,
+    { $set: { status: 'completed' } },
+    { new: true },
+  )
+  if (!claimed) {
+    const latest = await AuctionItem.findById(auctionItemId).select('status').lean()
+    if (latest?.status === 'completed') return { checkoutUrl: '', auctionItem }
     throw new ApiError(
-      StatusCodes.BAD_REQUEST,
+      StatusCodes.CONFLICT,
+      latest?.status === 'active' ? 'This lot is still running.' : 'This auction is already being completed.',
+    )
+  }
+  auctionItem.status = 'completed'
+  auctionItem.currentBid = claimed.currentBid
+  auctionItem.highestBidderId = claimed.highestBidderId
+  auctionItem.endsAt = claimed.endsAt
+
+  const product = auctionItem.productId as any
+  const fail = async (message: string) => {
+    await AuctionItem.updateOne({ _id: auctionItem._id, status: 'completed' }, { $set: { status: 'failed' } })
+    auctionItem.status = 'failed'
+    throw new ApiError(StatusCodes.BAD_REQUEST, message)
+  }
+
+  if (!auctionItem.highestBidderId) {
+    await fail('Auction ended with no bids. Status set to failed.')
+  }
+
+  if (product.reservePrice && auctionItem.currentBid < product.reservePrice) {
+    await fail(
       `Reserve price not met (current: $${auctionItem.currentBid}, reserve: $${product.reservePrice}). Auction failed.`,
     )
   }
@@ -750,22 +862,14 @@ const completeAuction = async (
   const connectedAccountId =
     await MarketplaceCharge.findPayableConnectedAccount(auctionSellerId)
   if (!connectedAccountId && !isTestEnv) {
+    // Put the lot back so it can be closed once payouts are set up (or
+    // marked failed by the sweeper if they never are).
+    await AuctionItem.updateOne({ _id: auctionItem._id, status: 'completed' }, { $set: { status: 'active' } })
     throw new ApiError(
       StatusCodes.CONFLICT,
       'The auction host must enable payments and payouts in Stripe before checkout.',
     )
   }
-
-  // Atomically claim this auction so two concurrent "complete" calls can't
-  // both create an order / charge the winner.
-  const claimed = await AuctionItem.findOneAndUpdate(
-    { _id: auctionItem._id, status: 'active' },
-    { $set: { status: 'completed' } },
-  )
-  if (!claimed) {
-    throw new ApiError(StatusCodes.CONFLICT, 'This auction is already being completed.')
-  }
-  auctionItem.status = 'completed'
 
   // Get winner info
   const winner = await User.findById(auctionItem.highestBidderId)

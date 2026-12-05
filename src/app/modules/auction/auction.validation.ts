@@ -46,6 +46,7 @@ const createAuctionItemSchema = z.object({
       .number()
       .min(5, 'Timer must be at least 5 seconds')
       .optional(),
+    suddenDeath: z.boolean().optional(),
   }),
 })
 
@@ -101,6 +102,7 @@ const quickStartAuctionSchema = z.object({
       .number()
       .min(5, 'Timer must be at least 5 seconds')
       .optional(),
+    suddenDeath: z.boolean().optional(),
   }),
 })
 
