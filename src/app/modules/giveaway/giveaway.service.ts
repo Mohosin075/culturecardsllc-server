@@ -63,12 +63,15 @@ const enterGiveaway = async (userId: string) => {
 }
 
 const getMyStatus = async (userId: string) => {
-  const user = await User.findById(userId).select('verified name fullName email')
+  // The user and the active giveaway are independent reads.
+  const [user, activeConfig] = await Promise.all([
+    User.findById(userId).select('verified name fullName email'),
+    getActiveConfig(),
+  ])
   if (!user) {
     throw new ApiError(StatusCodes.NOT_FOUND, 'User not found')
   }
 
-  const activeConfig = await getActiveConfig()
   const slug = activeConfig.slug || 'michael-vick-jersey-2026'
 
   const entry = await GiveawayParticipant.findOne({

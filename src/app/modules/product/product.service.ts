@@ -9,6 +9,7 @@ import { User } from '../user/user.model'
 import { Payment } from '../payment/payment.model'
 
 import { Category } from '../category/category.model'
+import { getCachedCategories } from '../category/category.cache'
 import { IPaginationOptions } from '../../../interfaces/pagination'
 import { paginationHelper } from '../../../helpers/paginationHelper'
 import { USER_ROLES, USER_STATUS } from '../../../enum/user'
@@ -75,12 +76,21 @@ const populateCategoriesSafely = async (products: any[]) => {
     searchConditions.push({ name: { $in: stringNames } })
   }
 
-  const categories =
-    searchConditions.length > 0
-      ? await Category.find({ $or: searchConditions })
+  let categories: any[] = []
+  if (searchConditions.length > 0) {
+    const all = await getCachedCategories()
+    const ids = new Set(all.map(cat => cat._id.toString()))
+    const names = new Set(all.map(cat => String(cat.name).toLowerCase()))
+    const known =
+      validObjectIds.every(id => ids.has(id.toString())) &&
+      stringNames.every(name => names.has(String(name).toLowerCase()))
+    // Unknown ids or names (just created, or never existed) go to the database as before.
+    categories = known
+      ? all
+      : await Category.find({ $or: searchConditions })
           .select('name image icon theme parent type')
           .lean()
-      : []
+  }
 
   const categoryMap = new Map<string, any>()
   categories.forEach(cat => {

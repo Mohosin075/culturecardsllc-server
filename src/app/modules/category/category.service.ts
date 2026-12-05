@@ -1,3 +1,4 @@
+import { clearCategoryCache } from './category.cache'
 import { Types } from 'mongoose'
 import { StatusCodes } from 'http-status-codes'
 import ApiError from '../../../errors/ApiError'
@@ -24,6 +25,7 @@ const createCategory = async (payload: ICategory) => {
   }
 
   const result = await Category.create(payload)
+  clearCategoryCache()
 
   if (!result) {
     throw new ApiError(StatusCodes.BAD_REQUEST, 'Failed to create category')
@@ -209,6 +211,7 @@ const updateCategory = async (id: string, payload: Partial<ICategory>) => {
     new: true,
     runValidators: true,
   })
+  clearCategoryCache()
 
   return result
 }
@@ -222,6 +225,7 @@ const deleteCategory = async (id: string) => {
 
   // Delete associated subcategories if any
   await Category.deleteMany({ parent: id })
+  clearCategoryCache()
 
   const result = await Category.findByIdAndDelete(id)
 

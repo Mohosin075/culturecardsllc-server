@@ -21,12 +21,16 @@ import { LiveStream } from '../auction/auction.model'
 import { escapeRegex } from '../../../helpers/escapeRegex'
 
 const getUserStats = async (userId: string) => {
-  const tradesCount = await TradeOffer.countDocuments({
-    $or: [{ senderId: userId }, { receiverId: userId }],
-    status: 'completed',
-  });
-
-  const reviews = await Review.find({ reviewee: userId });
+  // Independent counts: one round trip to the database instead of four.
+  const [tradesCount, reviews, followers, following] = await Promise.all([
+    TradeOffer.countDocuments({
+      $or: [{ senderId: userId }, { receiverId: userId }],
+      status: 'completed',
+    }),
+    Review.find({ reviewee: userId }).select('rating').lean(),
+    Follow.countDocuments({ followingId: userId }),
+    Follow.countDocuments({ followerId: userId }),
+  ]);
   let totalRating = 0;
   let positiveCount = 0;
 
@@ -39,11 +43,6 @@ const getUserStats = async (userId: string) => {
 
   const rating = reviews.length > 0 ? (totalRating / reviews.length).toFixed(1) : "0.0";
   const positive = reviews.length > 0 ? Math.round((positiveCount / reviews.length) * 100) : 0;
-
-  const [followers, following] = await Promise.all([
-    Follow.countDocuments({ followingId: userId }),
-    Follow.countDocuments({ followerId: userId })
-  ]);
 
   return {
     trades: tradesCount,
@@ -338,26 +337,27 @@ const getUserById = async (
   const role = String(viewer?.role || '').toUpperCase()
   const fullView =
     role === 'ADMIN' || role === 'SUPER_ADMIN' || String(viewer?.userId || '') === String(userId)
-  const isUserExist = await User.findOne({
-    _id: userId,
-    status: { $nin: [USER_STATUS.DELETED] },
-  })
-    .select(SECRET_USER_FIELDS + (fullView ? '' : PRIVATE_USER_FIELDS))
-    .lean()
+  // The three reads do not depend on each other, so they run together.
+  const [isUserExist, stats, upcomingShows] = await Promise.all([
+    User.findOne({
+      _id: userId,
+      status: { $nin: [USER_STATUS.DELETED] },
+    })
+      .select(SECRET_USER_FIELDS + (fullView ? '' : PRIVATE_USER_FIELDS))
+      .lean(),
+    getUserStats(userId),
+    LiveStream.find({
+      sellerId: userId,
+      status: 'scheduled',
+      scheduledAt: { $gt: new Date() }
+    })
+      .populate('pinnedProductId')
+      .sort({ scheduledAt: 1 })
+      .lean(),
+  ])
   if (!isUserExist) {
     throw new ApiError(StatusCodes.NOT_FOUND, 'User not found.')
   }
-
-  const stats = await getUserStats(userId)
-
-  const upcomingShows = await LiveStream.find({
-    sellerId: userId,
-    status: 'scheduled',
-    scheduledAt: { $gt: new Date() }
-  })
-    .populate('pinnedProductId')
-    .sort({ scheduledAt: 1 })
-    .lean()
 
   return { ...isUserExist, stats, upcomingShows }
 }
@@ -389,27 +389,28 @@ const updateUserStatus = async (userId: string, data: Record<string, any>) => {
 
 export const getProfile = async (user: JwtPayload) => {
   // --- Fetch user ---
-  const isUserExist = await User.findOne({
-    _id: user.userId,
-    status: { $nin: [USER_STATUS.DELETED] },
-  })
-    .select('-password -__v')
-    .lean()
+  // The three reads do not depend on each other, so they run together.
+  const [isUserExist, stats, upcomingShows] = await Promise.all([
+    User.findOne({
+      _id: user.userId,
+      status: { $nin: [USER_STATUS.DELETED] },
+    })
+      .select('-password -__v')
+      .lean(),
+    getUserStats(user.userId),
+    LiveStream.find({
+      sellerId: user.userId,
+      status: 'scheduled',
+      scheduledAt: { $gt: new Date() }
+    })
+      .populate('pinnedProductId')
+      .sort({ scheduledAt: 1 })
+      .lean(),
+  ])
 
   if (!isUserExist) {
     throw new ApiError(StatusCodes.NOT_FOUND, 'User not found.')
   }
-
-  const stats = await getUserStats(user.userId)
-
-  const upcomingShows = await LiveStream.find({
-    sellerId: user.userId,
-    status: 'scheduled',
-    scheduledAt: { $gt: new Date() }
-  })
-    .populate('pinnedProductId')
-    .sort({ scheduledAt: 1 })
-    .lean()
 
   return { ...isUserExist, stats, upcomingShows }
 }
