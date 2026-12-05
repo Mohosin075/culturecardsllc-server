@@ -125,7 +125,33 @@ const syncViewerCount = async (io: Server, streamId: string): Promise<number> =>
   ).lean()
   const totalJoined = (updated as any)?.totalJoined ?? 0
   io.to(streamRoom).emit('viewer-count-update', { streamId, viewersCount, totalJoined })
+  broadcastViewerCount(io, streamId, viewersCount)
   return viewersCount
+}
+
+/**
+ * Tells everyone, not just the people inside the show, how many are watching,
+ * so a "Live now" card shows the real number before anyone taps in.
+ *
+ * Batched per show: during a busy show people join and leave every second, so
+ * at most one update per show goes out every few seconds, carrying the latest
+ * number.
+ */
+const VIEWER_BROADCAST_MS = 3000
+const pendingViewerCounts = new Map<string, { count: number }>()
+
+const broadcastViewerCount = (io: Server, streamId: string, count: number) => {
+  const pending = pendingViewerCounts.get(streamId)
+  if (pending) {
+    pending.count = count
+    return
+  }
+  const entry = { count }
+  pendingViewerCounts.set(streamId, entry)
+  setTimeout(() => {
+    pendingViewerCounts.delete(streamId)
+    io.emit('live-viewer-count', { streamId, viewersCount: entry.count })
+  }, VIEWER_BROADCAST_MS)
 }
 
 const socket = (io: Server) => {
