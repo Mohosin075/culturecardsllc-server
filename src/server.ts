@@ -12,6 +12,7 @@ import { User } from './app/modules/user/user.model'
 import { socketHelper } from './helpers/socketHelper'
 import { seedSubscriptionPlans } from './app/modules/subscription/subscription.seed'
 import { seedAreisCategories } from './app/modules/category/category.seed'
+import { repairFavouriteIndexes } from './app/modules/favourite/favourite.model'
 import { logger, errorLogger } from './shared/logger'
 import { startTradeExpiryCron } from './task/tradeExpiryCron'
 import { startOrderAutoDeliverCron } from './task/orderAutoDeliverCron'
@@ -124,6 +125,11 @@ async function main() {
 
     // Ensure the 16 AREIS marketplace categories exist
     await seedAreisCategories().catch(err => errorLogger.error('Category seed failed:', err))
+
+    // Let users save more than one product (fixes an old index; runs once)
+    await repairFavouriteIndexes()
+      .then(fixed => fixed && logger.info('Favourite indexes repaired'))
+      .catch(err => errorLogger.error('Favourite index repair failed:', err))
 
     // Remove legacy hardcoded default stock profile photo from existing users
     await User.updateMany(
