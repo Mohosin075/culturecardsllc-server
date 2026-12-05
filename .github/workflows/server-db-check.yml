@@ -1,0 +1,51 @@
+name: Server check - database transactions (read only)
+
+# Run by hand from the Actions tab. Changes nothing. Says whether the
+# production MongoDB can run transactions (a replica set or Atlas), which the
+# auction-win payment confirm needs. Prints no address or password, only the
+# kind of connection and the replica-set name.
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read database mode on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST || '34.225.44.39' }}
+          username: ${{ secrets.SERVER_USER || 'ubuntu' }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: 22
+          script: |
+            set -e
+            cd /var/www/culturecardsllc-server
+            echo "== local mongod process: $(pgrep -a mongod >/dev/null && echo yes || echo no)"
+            echo "== local mongod has --replSet: $(pgrep -a mongod | grep -q -- '--replSet' && echo yes || echo no)"
+            DATABASE_URL="$(grep -E '^DATABASE_URL=' .env | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r')" \
+            node - <<'JS'
+            const { MongoClient } = require('mongodb')
+            ;(async () => {
+              const url = process.env.DATABASE_URL || ''
+              const host = (url.split('@').pop() || '').split(/[/?]/)[0]
+              console.log(`== scheme: ${url.startsWith('mongodb+srv://') ? 'mongodb+srv (Atlas style)' : 'mongodb'}`)
+              console.log(`== host kind: ${/localhost|127\.0\.0\.1/.test(host) ? 'this server' : /mongodb\.net$/.test(host) ? 'MongoDB Atlas' : 'another server'}`)
+              const client = await MongoClient.connect(url)
+              const hello = await client.db('admin').command({ hello: 1 })
+              console.log(`== replica set: ${hello.setName ? 'yes' : 'no'}  writable primary: ${!!hello.isWritablePrimary}  mongos: ${hello.msg === 'isdbgrid'}`)
+              // A transaction that writes nothing: proves the server accepts one.
+              const session = client.startSession()
+              try {
+                session.startTransaction()
+                await client.db().collection('users').findOne({}, { session, projection: { _id: 1 } })
+                await session.commitTransaction()
+                console.log('== transactions: WORK')
+              } catch (e) {
+                console.log(`== transactions: FAIL (${e.message})`)
+              } finally {
+                await session.endSession()
+                await client.close()
+              }
+            })().catch(e => { console.error('check failed:', e.message); process.exit(1) })
+            JS
