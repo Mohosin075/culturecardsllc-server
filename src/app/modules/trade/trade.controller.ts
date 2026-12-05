@@ -10,6 +10,9 @@ import sendResponse from '../../../shared/sendResponse'
 import ApiError from '../../../errors/ApiError'
 import { JwtPayload } from 'jsonwebtoken'
 
+const isAdmin = (user: JwtPayload) =>
+  user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.SUPER_ADMIN
+
 const createTradeOffer = catchAsync(async (req: Request, res: Response) => {
   const user = req.user as JwtPayload
   // senderId always from authenticated user — never trust client body
@@ -25,7 +28,13 @@ const createTradeOffer = catchAsync(async (req: Request, res: Response) => {
 
 const getTradeOffers = catchAsync(async (req: Request, res: Response) => {
   const user = req.user as JwtPayload
-  const userId = (req.query.userId as string) || user.userId
+  const requested = req.query.userId as string | undefined
+  // Offers carry cash amounts and who traded with whom, so only admins may
+  // read someone else's. Everyone else gets their own, as before.
+  if (requested && String(requested) !== String(user.userId) && !isAdmin(user)) {
+    throw new ApiError(StatusCodes.FORBIDDEN, 'You can only view your own trade offers.')
+  }
+  const userId = requested || user.userId
   const type = (req.query.type as 'sent' | 'received') || 'received'
 
   if (!userId) {
@@ -91,8 +100,6 @@ const completeTradeOffer = catchAsync(async (req: Request, res: Response) => {
   })
 })
 
-const isAdmin = (user: JwtPayload) =>
-  user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.SUPER_ADMIN
 
 const assertCanView = async (offerId: string, user: JwtPayload) => {
   if (isAdmin(user)) return
