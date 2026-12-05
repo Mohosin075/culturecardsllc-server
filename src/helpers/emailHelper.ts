@@ -6,7 +6,46 @@ const resend = config.email.resend_api_key
   ? new Resend(config.email.resend_api_key)
   : null
 
+/**
+ * Every template is a bare `<body>` with no plain-text part. Some inboxes
+ * (temporary mail, strict filters, text-only clients) then show an empty
+ * message, so the code inside never reaches the person. Send a complete HTML
+ * document and a plain-text copy of it.
+ */
+const toDocument = (html: string) => {
+  if (/<html[\s>]/i.test(html)) return html
+  const body = /<body[\s>]/i.test(html) ? html.trim() : `<body>${html}</body>`
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>${body}</html>`
+}
+
+const ENTITIES: Record<string, string> = {
+  '&nbsp;': ' ',
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+}
+
+const toText = (html: string) =>
+  html
+    .replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<img[^>]*alt="([^"]*)"[^>]*>/gi, '')
+    .replace(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, '$2 ($1)')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|h[1-6]|tr|li|table)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&(nbsp|amp|lt|gt|quot|#39);/g, m => ENTITIES[m] ?? m)
+    .replace(/[ \t]+/g, ' ')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean)
+    .join('\n\n')
+
 const sendEmail = async (values: ISendEmail) => {
+  const html = toDocument(values.html)
+  const text = values.text ?? toText(values.html)
+
   const fromName = 'AREIS'
   const fromEmail = config.email.from || 'no-reply@areisco.com'
 
@@ -29,7 +68,8 @@ const sendEmail = async (values: ISendEmail) => {
       from: formattedFrom,
       to: values.to,
       subject: values.subject,
-      html: values.html,
+      html,
+      text,
     })
 
     if (response.error && response.error.message.includes('domain is not verified')) {
@@ -41,7 +81,8 @@ const sendEmail = async (values: ISendEmail) => {
         from: formattedFrom,
         to: values.to,
         subject: values.subject,
-        html: values.html,
+        html,
+      text,
       })
     }
 
@@ -57,4 +98,6 @@ const sendEmail = async (values: ISendEmail) => {
 
 export const emailHelper = {
   sendEmail,
+  toDocument,
+  toText,
 }

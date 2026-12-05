@@ -4,6 +4,7 @@ import config from '../../../config'
 import ApiError from '../../../errors/ApiError'
 import { EmailNotificationData } from './notification.interface'
 import { EmailTemplates } from './notification.templates'
+import { emailHelper } from '../../../helpers/emailHelper'
 
 export class EmailProvider {
   private resend: Resend | null = null
@@ -24,10 +25,12 @@ export class EmailProvider {
 
   async sendEmail(data: EmailNotificationData): Promise<boolean> {
     try {
-      const { subject, html } = EmailTemplates.getTemplate(
+      const { subject, html: bodyHtml } = EmailTemplates.getTemplate(
         data.template,
         data.data,
       )
+      const html = emailHelper.toDocument(bodyHtml)
+      const text = emailHelper.toText(bodyHtml)
 
       const fromName = 'AREIS'
       const fromEmail = config.email.from || 'no-reply@areisco.com'
@@ -55,6 +58,7 @@ export class EmailProvider {
         to: toAddresses,
         subject,
         html,
+        text,
       })
 
       if (response.error && response.error.message.includes('domain is not verified')) {
@@ -67,6 +71,7 @@ export class EmailProvider {
           to: toAddresses,
           subject,
           html,
+          text,
         })
       }
 
