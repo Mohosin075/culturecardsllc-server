@@ -4,6 +4,7 @@ import validateRequest from '../../middleware/validateRequest'
 import { FaqValidations, PublicValidation } from './public.validation'
 import { USER_ROLES } from '../../../enum/user'
 import auth from '../../middleware/auth'
+import { getAppVersion } from './appVersion'
 
 const router = express.Router()
 
@@ -13,6 +14,8 @@ router.post(
   validateRequest(PublicValidation.create),
   PublicController.createPublic,
 )
+// Before '/:type', which would otherwise take 'app-version' as a type
+router.get('/app-version', getAppVersion)
 router.get('/:type', PublicController.getAllPublics)
 
 router.delete(
