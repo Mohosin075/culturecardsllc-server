@@ -9,6 +9,7 @@ const toggleFavouriteZodSchema = z.object({
       ),
       service: z.string().optional(),
       provider: z.string().optional(),
+      product: z.string().optional(),
     })
     .refine(
       data => {
@@ -16,11 +17,13 @@ const toggleFavouriteZodSchema = z.object({
           return false
         if (data.favouriteType === FavouriteType.PROVIDER && !data.provider)
           return false
+        if (data.favouriteType === FavouriteType.PRODUCT && !data.product)
+          return false
         return true
       },
       {
         message:
-          'Either service or provider ID must be provided based on favouriteType',
+          'A service, provider or product ID must be provided to match favouriteType',
       },
     ),
 })

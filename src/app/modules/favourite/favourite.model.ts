@@ -25,6 +25,10 @@ const favouriteSchema = new Schema<IFavourite, FavouriteModel>(
       type: Schema.Types.ObjectId,
       ref: 'User',
     },
+    product: {
+      type: Schema.Types.ObjectId,
+      ref: 'Product',
+    },
   },
   {
     timestamps: true,
@@ -43,6 +47,10 @@ favouriteSchema.index(
 favouriteSchema.index(
   { user: 1, provider: 1 },
   { unique: true, partialFilterExpression: { provider: { $exists: true } } },
+)
+favouriteSchema.index(
+  { user: 1, product: 1 },
+  { unique: true, partialFilterExpression: { product: { $exists: true } } },
 )
 
 export const Favourite = model<IFavourite, FavouriteModel>(

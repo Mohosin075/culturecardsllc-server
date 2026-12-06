@@ -9,10 +9,14 @@ const toggleFavourite = async (
   userId: string,
   payload: Partial<IFavourite>,
 ) => {
-  const { favouriteType, service, provider } = payload
+  const { favouriteType, service, provider, product } = payload
 
   const filter: any = { user: userId, favouriteType }
-  if (favouriteType === FavouriteType.SERVICE) {
+  if (favouriteType === FavouriteType.PRODUCT) {
+    if (!product)
+      throw new ApiError(StatusCodes.BAD_REQUEST, 'Product ID is required')
+    filter.product = product
+  } else if (favouriteType === FavouriteType.SERVICE) {
     if (!service)
       throw new ApiError(StatusCodes.BAD_REQUEST, 'Service ID is required')
     filter.service = service
@@ -22,15 +26,19 @@ const toggleFavourite = async (
     filter.provider = provider
   }
 
-  const existingFavourite = await Favourite.findOne(filter)
-
-  if (existingFavourite) {
-    await Favourite.findByIdAndDelete(existingFavourite._id)
+  // Delete-or-create in one step each, so two taps at once can't both
+  // "remove" the same row or create it twice.
+  const removed = await Favourite.findOneAndDelete(filter)
+  if (removed) {
     return { message: 'Removed from favourites', status: 'removed' }
-  } else {
-    await Favourite.create({ ...filter, user: userId })
-    return { message: 'Added to favourites', status: 'added' }
   }
+  try {
+    await Favourite.create({ ...filter, user: userId })
+  } catch (err: any) {
+    // Another tap saved it a moment ago: it is saved either way.
+    if (err?.code !== 11000) throw err
+  }
+  return { message: 'Added to favourites', status: 'added' }
 }
 
 const getMyFavourites = async (
@@ -51,6 +59,23 @@ const getMyFavourites = async (
     sortConditions[sortBy] = sortOrder === 'asc' ? 1 : -1
   } else {
     sortConditions.createdAt = -1
+  }
+
+  // Saved listings come back with the listing and its seller filled in.
+  if (favouriteType === FavouriteType.PRODUCT) {
+    const saved = await Favourite.find(whereConditions)
+      .populate({
+        path: 'product',
+        populate: [
+          { path: 'sellerId', select: 'name fullName username profile' },
+          { path: 'category', select: 'name' },
+        ],
+      })
+      .skip(skip)
+      .limit(limit)
+      .sort(sortConditions)
+    const savedTotal = await Favourite.countDocuments(whereConditions)
+    return { meta: { page, limit, total: savedTotal }, data: saved }
   }
 
   const result = await Favourite.find(whereConditions)
