@@ -99,6 +99,10 @@ router.post(
 const ADMINS = [USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN]
 
 router.get('/admin/list', auth(...ADMINS), TradeControllers.adminListTrades)
+// Trade cash waiting on a trader's payout setup (client feedback #1).
+router.get('/admin/payouts', auth(...ADMINS), TradeControllers.adminListPayouts)
+router.post('/admin/payouts/:id/retry', auth(...ADMINS), TradeControllers.adminRetryPayout)
+router.post('/admin/payouts/:id/mark-paid', auth(USER_ROLES.SUPER_ADMIN), TradeControllers.adminMarkPayoutPaid)
 router.post(
   '/admin/:id/receive',
   auth(...ADMINS),
@@ -120,6 +124,18 @@ router.post(
   auth(USER_ROLES.SUPER_ADMIN),
   validateRequest(TradeValidations.adminCancelSchema),
   TradeControllers.adminCancel,
+)
+
+// Payout setup for cash a trader receives in a trade (client feedback #1).
+router.get(
+  '/payout/me',
+  auth(USER_ROLES.BUYER, USER_ROLES.SELLER, USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
+  TradeControllers.getMyPayoutState,
+)
+router.post(
+  '/payout/setup-link',
+  auth(USER_ROLES.BUYER, USER_ROLES.SELLER, USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
+  TradeControllers.createPayoutSetupLink,
 )
 
 // GET /:id — one trade with this user's labels and tracking (keep last)

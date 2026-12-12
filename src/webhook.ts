@@ -4,6 +4,7 @@ import stripe from './config/stripe'
 import { WebhookService } from './app/modules/payment/webhook.service'
 import { webhookService as subscriptionWebhookService } from './app/modules/subscription/webhook.service'
 import { SellerServices } from './app/modules/seller/seller.service'
+import { TradePayoutServices } from './app/modules/trade/tradePayout.service'
 import { TradeSettlementServices } from './app/modules/trade/tradeSettlement.service'
 import { TradeFulfillment } from './app/modules/trade/tradeFulfillment.service'
 import { RefundServices } from './app/modules/refund/refund.service'
@@ -73,6 +74,9 @@ webhookApp.post(
         if (account?.id) {
           await SellerServices.syncByAccountId(account.id).catch(err =>
             console.error('[SellerConnect] account.updated sync failed:', err),
+          )
+          await TradePayoutServices.syncByAccountId(account.id).catch(err =>
+            console.error('[TradePayout] account.updated sync failed:', err),
           )
         }
       }

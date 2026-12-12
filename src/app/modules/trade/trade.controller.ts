@@ -3,6 +3,7 @@ import { StatusCodes } from 'http-status-codes'
 import { TradeServices } from './trade.service'
 import { TradeFulfillment } from './tradeFulfillment.service'
 import { TradeSettlementServices } from './tradeSettlement.service'
+import { TradePayoutServices } from './tradePayout.service'
 import { TradeOffer } from './trade.model'
 import { USER_ROLES } from '../../../enum/user'
 import catchAsync from '../../../shared/catchAsync'
@@ -233,7 +234,43 @@ const getTradeSettlement = catchAsync(async (req: Request, res: Response) => {
   })
 })
 
+// ── Payouts for trade cash (client feedback #1) ─────────────────────────────
+
+const getMyPayoutState = catchAsync(async (req: Request, res: Response) => {
+  const user = req.user as JwtPayload
+  const tradeId = typeof req.query.tradeId === 'string' ? req.query.tradeId : undefined
+  const data = await TradePayoutServices.getMyPayoutState(user, tradeId)
+  sendResponse(res, { statusCode: StatusCodes.OK, success: true, message: 'Payout status.', data })
+})
+
+const createPayoutSetupLink = catchAsync(async (req: Request, res: Response) => {
+  const data = await TradePayoutServices.getMyPayoutSetupLink(req.user as JwtPayload)
+  sendResponse(res, { statusCode: StatusCodes.OK, success: true, message: 'Stripe setup link created.', data })
+})
+
+const adminListPayouts = catchAsync(async (_req: Request, res: Response) => {
+  const data = await TradePayoutServices.listWaitingPayouts()
+  sendResponse(res, { statusCode: StatusCodes.OK, success: true, message: 'Trade payouts waiting.', data })
+})
+
+const adminRetryPayout = catchAsync(async (req: Request, res: Response) => {
+  const data = await TradePayoutServices.retryPayout(req.params.id)
+  sendResponse(res, { statusCode: StatusCodes.OK, success: true, message: 'Payout retried.', data })
+})
+
+const adminMarkPayoutPaid = catchAsync(async (req: Request, res: Response) => {
+  const user = req.user as JwtPayload
+  const note = typeof req.body?.note === 'string' ? req.body.note : undefined
+  const data = await TradePayoutServices.markPaidOutside(req.params.id, user.userId, note)
+  sendResponse(res, { statusCode: StatusCodes.OK, success: true, message: 'Payout marked as paid.', data })
+})
+
 export const TradeControllers = {
+  getMyPayoutState,
+  createPayoutSetupLink,
+  adminListPayouts,
+  adminRetryPayout,
+  adminMarkPayoutPaid,
   createTradeOffer,
   getTradeOffers,
   acceptTradeOffer,

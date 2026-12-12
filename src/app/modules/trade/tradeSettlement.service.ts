@@ -6,6 +6,7 @@ import { MarketplaceCharge } from '../payment/marketplaceCharge'
 import { SystemSettings } from '../dashboard/settings.model'
 import { User } from '../user/user.model'
 import { TradeOffer } from './trade.model'
+import { TradePayoutServices } from './tradePayout.service'
 import { ITradeRole } from './trade.interface'
 import {
   ITradeSettlement,
@@ -491,22 +492,32 @@ export const markExtraPaidByIntent = async (paymentIntentId: string) => {
 /**
  * On completion, passes each cash difference to the trader who receives it.
  * Paid from the platform balance, tied to the original charge so the money is
- * available. A trader with no Stripe account is flagged for a manual payout.
+ * available. A trader who cannot be paid yet (no finished Stripe setup) is
+ * flagged "manual": the admin dashboard lists it, and it is sent as soon as
+ * they finish setup (TradePayoutServices.retryWaitingPayouts).
  */
-export const payOutCash = async (offerId: string): Promise<void> => {
+export const payOutCash = async (
+  offerId: string,
+  options: { retryManual?: boolean } = {},
+): Promise<void> => {
   const settlement = await TradeSettlement.findOne({ tradeOfferId: offerId })
   if (!settlement) return
 
   for (const payer of settlement.parties) {
     if (!payer.cashNet || payer.cashNet <= 0) continue
-    if (payer.payoutStatus === 'paid' || payer.payoutStatus === 'manual') continue
+    if (payer.payoutStatus === 'paid') continue
+    if (payer.payoutStatus === 'manual' && !options.retryManual) continue
     const recipient = settlement.parties.find(p => p.role !== payer.role)
     if (!recipient || !payer.paymentIntentId) continue
 
     try {
-      const destination = await MarketplaceCharge.requireConnectedAccount(
+      const destination = await TradePayoutServices.payoutAccountFor(
         recipient.userId.toString(),
       )
+      if (!destination) {
+        payer.payoutStatus = 'manual'
+        continue
+      }
       const intent = await stripe.paymentIntents.retrieve(payer.paymentIntentId)
       const transfer = await stripe.transfers.create({
         amount: toCents(payer.cashNet),
@@ -517,6 +528,9 @@ export const payOutCash = async (offerId: string): Promise<void> => {
           tradeOfferId: offerId,
           purpose: 'trade_cash_difference',
         },
+      }, {
+        // One transfer per trade side, even if a retry races a webhook.
+        idempotencyKey: `trade-cash-${offerId}-${payer.role}`,
       })
       payer.payoutTransferId = transfer.id
       payer.payoutStatus = 'paid'
