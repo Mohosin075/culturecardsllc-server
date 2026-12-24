@@ -1,5 +1,6 @@
 import { StatusCodes } from 'http-status-codes'
 import { Types } from 'mongoose'
+import config from '../../../config'
 import stripe from '../../../config/stripe'
 import ApiError from '../../../errors/ApiError'
 import { MarketplaceCharge } from '../payment/marketplaceCharge'
@@ -148,6 +149,7 @@ export type TradePaymentIntent = {
   materialFee: number
   shippingAmount: number
   totalAmount: number
+  publishableKey: string
 }
 
 const ensureCustomer = async (userId: string): Promise<string> => {
@@ -183,6 +185,7 @@ const describe = (party: ITradeSettlementParty, intent: any, customerId: string,
   materialFee: party.materialFeeNet || 0,
   shippingAmount: round2((party.inboundLabelNet || 0) + (party.outboundLabelNet || 0)),
   totalAmount: party.chargeCents / 100,
+  publishableKey: config.stripe.publishableKey,
 })
 
 /**
@@ -473,6 +476,7 @@ export const createExtraChargeIntent = async (
     materialFee: 0,
     shippingAmount: party.extraChargeCents / 100,
     totalAmount: party.extraChargeCents / 100,
+    publishableKey: config.stripe.publishableKey,
   }
 }
 

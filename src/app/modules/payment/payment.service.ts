@@ -13,6 +13,7 @@ import { paginationHelper } from '../../../helpers/paginationHelper'
 import { paymentSearchableFields } from './payment.constants'
 import { Types } from 'mongoose'
 import { User } from '../user/user.model'
+import config from '../../../config'
 import stripe from '../../../config/stripe'
 
 import { Product } from '../product/product.model'
@@ -67,6 +68,7 @@ const createCheckoutSession = async (
   paymentIntentId: string
   stripeAccountId?: string
   platformFee?: number
+  publishableKey: string
 }> => {
   try {
     const userData = await User.findById(user.userId)
@@ -164,6 +166,7 @@ const createCheckoutSession = async (
         paymentIntentId: charge.paymentIntentId,
         stripeAccountId: charge.stripeAccountId,
         platformFee: charge.applicationFeeAmount / 100,
+        publishableKey: config.stripe.publishableKey,
       }
     }
 
@@ -214,6 +217,7 @@ const createCheckoutSession = async (
       ephemeralKey: ephemeralKey.secret as string,
       customer: customerId,
       paymentIntentId: paymentIntent.id,
+      publishableKey: config.stripe.publishableKey,
     }
   } catch (error: unknown) {
     // Deliberate refusals (trade-only item, price too low, ...) keep their
@@ -342,6 +346,7 @@ const createPaymentIntent = async (
   paymentIntentId: string
   amount: number
   status: string
+  publishableKey?: string
 }> => {
   try {
     // Determine payable amount from payload (as Booking is missing)
@@ -529,6 +534,7 @@ const createPaymentIntent = async (
       paymentIntentId: paymentIntent.id,
       amount: payableAmount,
       status: paymentIntent.status,
+      publishableKey: config.stripe.publishableKey,
     }
   } catch (error: unknown) {
     if (error instanceof ApiError) throw error

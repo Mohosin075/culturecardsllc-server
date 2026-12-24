@@ -5,6 +5,7 @@ import { createClient } from 'redis'
 import { createAdapter } from '@socket.io/redis-adapter'
 import app from './app'
 import config from './config'
+import { stripeKeyProblem } from './config/stripe'
 import os from 'os'
 
 import { UserServices } from './app/modules/user/user.service'
@@ -119,6 +120,9 @@ async function main() {
         ),
       )
     }
+
+    const keyProblem = stripeKeyProblem()
+    if (keyProblem) errorLogger.error(colors.red(`⚠️  ${keyProblem}`))
 
     // Create admin user
     await UserServices.createAdmin()
