@@ -120,7 +120,9 @@ const toRows = async (payments: any[]): Promise<UnpaidWin[]> => {
       sellerName: nameById.get(String(meta.sellerId)) || '',
       winnerId: String(meta.winnerId || ''),
       winnerName: nameById.get(String(meta.winnerId)) || '',
-      checkoutUrl: open?.url || '',
+      // A link made without a shipping price is not offered; the app asks for
+      // the address and charges shipping with the bid.
+      checkoutUrl: meta.checkoutNeedsAddress ? '' : open?.url || '',
       expiresAt: open?.expiresAt ? open.expiresAt.toISOString() : null,
       confirming: result.state === 'confirming',
       wonAt: payment.createdAt?.toISOString?.() || '',

@@ -6,7 +6,10 @@ import ApiError from '../../../errors/ApiError'
 import { Payment } from '../payment/payment.model'
 import { MarketplaceCharge } from '../payment/marketplaceCharge'
 import { createAuctionWinOrder } from '../payment/webhook.service'
+import { Product } from '../product/product.model'
+import { ShippingServices } from '../shipping/shipping.service'
 import { User } from '../user/user.model'
+import { AuctionItem } from './auction.model'
 
 /**
  * Pay for an auction win inside the app (Stripe PaymentSheet) instead of the
@@ -14,8 +17,9 @@ import { User } from '../user/user.model'
  *
  * The win already has a pending Payment row (made when the auction closed,
  * together with a Checkout link kept as a fallback). This makes a
- * PaymentIntent for the same amount on the seller's connected account, with
- * AREIS's sale fee as the application fee, exactly like the Checkout path.
+ * PaymentIntent for the bid plus shipping on the seller's connected account.
+ * AREIS's application fee is its sale fee plus the shipping, so the shipping
+ * money is there to buy the label with and the seller gets the item money.
  * The buyer's shipping address comes from the sheet and is saved on the order.
  *
  * The order is created once the intent has succeeded: right away when the app
@@ -71,7 +75,22 @@ const createWinIntent = async (
     throw new ApiError(StatusCodes.CONFLICT, 'The seller cannot take payments right now.')
   }
 
-  const amountCents = Math.round(Number(payment.amount) * 100)
+  const [product, lot] = await Promise.all([
+    Product.findById(meta.productId)
+      .select('shippingWeight packageType packageDimensions')
+      .lean(),
+    AuctionItem.findById(meta.auctionItemId).select('streamId').lean(),
+  ])
+  const shippingQuote = await ShippingServices.quoteShowWinShipping({
+    sellerId: String(meta.sellerId || ''),
+    buyerId: String(meta.winnerId || userId),
+    streamId: lot?.streamId ? String(lot.streamId) : undefined,
+    product,
+    address: shippingAddress,
+  })
+  const shippingCents = Math.round(shippingQuote.amount * 100)
+  const bidCents = Math.round(Number(payment.amount) * 100)
+  const amountCents = bidCents + shippingCents
   const fees = await MarketplaceCharge.getFeeSettings()
   const intentMeta = {
     purchaseType: 'auction_win',
@@ -80,7 +99,13 @@ const createWinIntent = async (
     sellerId: String(meta.sellerId || ''),
     winnerId: String(meta.winnerId || ''),
     auctionItemId: String(meta.auctionItemId || ''),
+    shippingCents: String(shippingCents),
+    shippingService: shippingQuote.service,
   }
+  const applicationFee = Math.min(
+    MarketplaceCharge.calculateSaleFee(Number(payment.amount), fees) + shippingCents,
+    amountCents,
+  )
   const shipping = {
     name: shippingAddress.fullName || 'Buyer',
     phone: shippingAddress.phone || undefined,
@@ -105,7 +130,7 @@ const createWinIntent = async (
       if (existing.status !== 'canceled' && existing.amount === amountCents) {
         intent = await stripe.paymentIntents.update(
           existing.id,
-          { shipping, metadata: intentMeta },
+          { shipping, metadata: intentMeta, application_fee_amount: applicationFee },
           { stripeAccount: account },
         )
       }
@@ -119,7 +144,7 @@ const createWinIntent = async (
       {
         amount: amountCents,
         currency: 'usd',
-        application_fee_amount: MarketplaceCharge.calculateSaleFee(Number(payment.amount), fees),
+        application_fee_amount: applicationFee,
         automatic_payment_methods: { enabled: true },
         description: `Auction win`,
         shipping,
@@ -157,7 +182,10 @@ const createWinIntent = async (
     paymentIntentId: intent.id,
     stripeAccountId: account,
     publishableKey: config.stripe.publishableKey,
-    amount: Number(payment.amount),
+    // What the buyer pays now, and how it splits.
+    amount: amountCents / 100,
+    itemAmount: bidCents / 100,
+    shippingAmount: shippingCents / 100,
   }
 }
 
@@ -190,6 +218,8 @@ const fulfillWinIntent = async (intentId: string, account: string): Promise<'pai
         sellerId: meta.sellerId,
         winnerId: meta.winnerId,
         auctionItemId: meta.auctionItemId,
+        shippingCents: meta.shippingCents,
+        shippingService: meta.shippingService,
       },
       totalPaid: (intent.amount_received || intent.amount || 0) / 100,
       paymentIntentId: intent.id,

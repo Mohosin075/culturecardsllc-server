@@ -1,5 +1,8 @@
 import crypto from 'crypto'
 import { hasDeliveryAddress, savedDeliveryAddress } from '../order/orderAddress'
+import { awardGiveawayPrize } from './streamGiveaway.service'
+import { ShippingServices } from '../shipping/shipping.service'
+import { PACKAGE_TYPES } from '../shipping/shipping.constants'
 import { StatusCodes } from 'http-status-codes'
 import ApiError from '../../../errors/ApiError'
 import { LiveStream, AuctionItem } from './auction.model'
@@ -388,6 +391,14 @@ const quickStartAuctionItem = async (
         'Finish setting up payouts before you auction: your Stripe account must be able to accept payments, or the winner cannot pay. Open Profile, then Seller status, to complete it.',
       )
     }
+  }
+
+  // The buyer pays for shipping with the win, priced from the seller's address.
+  if (!(await ShippingServices.getShipFromAddress(sellerId))) {
+    throw new ApiError(
+      StatusCodes.CONFLICT,
+      'Add the address you ship from before you auction, so shipping can be charged to the buyer. Open Profile, then Shipping address.',
+    )
   }
 
   // One running auction per item at a time
@@ -882,6 +893,25 @@ const completeAuction = async (
   let autoPayAccountId: string | undefined
   let paymentIntentId: string | undefined
 
+  // Shipping is charged together with the bid. Without a complete saved
+  // address it cannot be priced, so the winner enters one and pays in the app.
+  const winnerAddress = savedDeliveryAddress(winner)
+  let shippingQuote: { amount: number; service: string } | null = null
+  if (hasDeliveryAddress(winnerAddress)) {
+    shippingQuote = await ShippingServices.quoteShowWinShipping({
+      sellerId: auctionSellerId,
+      buyerId: auctionItem.highestBidderId.toString(),
+      streamId: stream?._id?.toString(),
+      product,
+      address: winnerAddress,
+    }).catch(err => {
+      console.error(`[AuctionWin] No shipping price for ${auctionItemId}:`, err?.message)
+      return null
+    })
+  }
+  const shippingDue = shippingQuote?.amount || 0
+  const totalDue = Math.round((auctionItem.currentBid + shippingDue) * 100) / 100
+
   // 1. Try automatic off-session charge if the winner has saved card details.
   //
   // This is a direct charge on the seller's connected account: Stripe's fee
@@ -889,13 +919,14 @@ const completeAuction = async (
   // application fee, so the money is already split by the time the order
   // exists. If the seller is not payout-ready the charge is refused, and the
   // winner falls through to the checkout session below.
-  if (winner.stripeCustomerId && connectedAccountId) {
+  if (winner.stripeCustomerId && connectedAccountId && shippingQuote) {
     try {
       const charge = await MarketplaceCharge.chargeSavedCardDirect({
         buyerId: auctionItem.highestBidderId.toString(),
         sellerId: auctionSellerId,
-        totalAmount: auctionItem.currentBid,
+        totalAmount: totalDue,
         itemSubtotal: auctionItem.currentBid,
+        shippingHeld: shippingDue,
         // One charge per lot, even if closing is retried.
         idempotencyKey: `auction-win-${auctionItemId}`,
         metadata: {
@@ -909,7 +940,7 @@ const completeAuction = async (
       if (charge) {
         isAutoPaid = true
         paymentIntentId = charge.paymentIntentId
-        autoPayFeeCents = charge.applicationFeeAmount || 0
+        autoPayFeeCents = charge.saleFeeAmount || 0
         autoPayAccountId = charge.stripeAccountId
         console.log(
           `[AUTO-PAY] Direct charge succeeded for Auction:${auctionItemId} on ${charge.stripeAccountId} (platform fee ${charge.applicationFeeAmount}¢)`,
@@ -931,8 +962,6 @@ const completeAuction = async (
 
   // 2. If charged successfully, create the paid Order immediately
   if (isAutoPaid) {
-    const shippingAddress = savedDeliveryAddress(winner)
-
     const orderPayload: any = {
       buyerId: auctionItem.highestBidderId,
       sellerId: stream?.sellerId,
@@ -943,18 +972,20 @@ const completeAuction = async (
       purchaseType: 'auction_win' as const,
       paymentStatus: 'paid' as const,
       deliveryStatus: 'pending' as const,
-      shippingAddress,
+      shippingAddress: winnerAddress,
+      ...(shippingQuote && { shippingService: shippingQuote.service }),
       paymentIntentId,
       // Where the charge lives, so a refund reverses it on the right account.
       stripeAccountId: autoPayAccountId,
       amountDetails: {
         itemSubtotal: auctionItem.currentBid,
-        shipping: 0,
+        shipping: shippingDue,
         taxes: 0,
         processingFee: 0,
         charityContribution: 0,
-        totalPaid: auctionItem.currentBid,
+        totalPaid: totalDue,
         platformFee: autoPayFeeCents / 100,
+        shippingHeld: shippingDue,
       },
     }
 
@@ -1017,7 +1048,9 @@ const completeAuction = async (
         productTitle: product.title,
         winningBid: auctionItem.currentBid,
         isAutoPaid: true,
-        message: `🏆 Congratulations! You won the auction for ${product.title}. Payment of $${auctionItem.currentBid} was charged automatically!`,
+        shippingAmount: shippingDue,
+        totalAmount: totalDue,
+        message: `🏆 Congratulations! You won the auction for ${product.title}. $${totalDue.toFixed(2)} was charged automatically (bid $${auctionItem.currentBid.toFixed(2)} + shipping $${shippingDue.toFixed(2)}).`,
       })
     }
 
@@ -1040,6 +1073,8 @@ const completeAuction = async (
     streamId: stream._id.toString(),
     winnerId: auctionItem.highestBidderId.toString(),
     auctionItemId,
+    shippingCents: String(Math.round(shippingDue * 100)),
+    shippingService: shippingQuote?.service || '',
   }
   const stripeSession = await (async () => {
     try {
@@ -1061,6 +1096,18 @@ const completeAuction = async (
               },
               quantity: 1,
             },
+            ...(shippingDue > 0
+              ? [
+                  {
+                    price_data: {
+                      currency: 'usd',
+                      product_data: { name: 'Shipping (USPS)' },
+                      unit_amount: Math.round(shippingDue * 100),
+                    },
+                    quantity: 1,
+                  },
+                ]
+              : []),
           ],
           mode: 'payment',
           // Stripe only takes http(s); these pages send the buyer back into the app.
@@ -1068,7 +1115,9 @@ const completeAuction = async (
           cancel_url: `${checkoutReturnBase()}/cancel`,
           customer_email: winner.email,
           payment_intent_data: {
-            application_fee_amount: MarketplaceCharge.calculateSaleFee(auctionItem.currentBid, fees),
+            application_fee_amount:
+              MarketplaceCharge.calculateSaleFee(auctionItem.currentBid, fees) +
+              Math.round(shippingDue * 100),
           },
           metadata,
         }, {
@@ -1083,6 +1132,11 @@ const completeAuction = async (
       throw error
     }
   })()
+
+  // The link cannot take an address, so without a shipping price it would let
+  // the buyer skip shipping. Then it is only kept for its 24-hour expiry, and
+  // the winner pays in the app, which asks for the address first.
+  const checkoutUrl = shippingQuote ? stripeSession.url || '' : ''
 
   // Reserve stock after Stripe creates a checkout session.
   const currentStock = typeof product.stock === 'number' ? product.stock : 1
@@ -1107,6 +1161,7 @@ const completeAuction = async (
       auctionItemId: auctionItemId,
       checkoutSessionId: stripeSession.id,
       stripeAccountId: connectedAccountId,
+      checkoutNeedsAddress: !shippingQuote,
     },
   })
 
@@ -1116,7 +1171,8 @@ const completeAuction = async (
       auctionItemId,
       productTitle: product.title,
       winningBid: auctionItem.currentBid,
-      checkoutUrl: stripeSession.url,
+      checkoutUrl,
+      ...(shippingQuote && { shippingAmount: shippingDue, totalAmount: totalDue }),
       // Lets the app pay in-app (PaymentSheet) instead of opening the link.
       paymentId: (paymentRecord as any)._id.toString(),
       message: `🏆 You won the auction for ${product.title}! Please complete your payment.`,
@@ -1127,7 +1183,7 @@ const completeAuction = async (
   NotificationServices.createNotification({
     userId: auctionItem.highestBidderId.toString(),
     title: 'Auction won',
-    content: `Congratulations! You won the auction for "${product.title}" for $${auctionItem.currentBid}. Please complete your payment.`,
+    content: `Congratulations! You won the auction for "${product.title}" for $${auctionItem.currentBid} plus shipping. Please complete your payment.`,
     type: NotificationType.AUCTION_WON,
     channel: NotificationChannel.PUSH,
     priority: NotificationPriority.HIGH,
@@ -1136,11 +1192,11 @@ const completeAuction = async (
       auctionItemId,
       bidAmount: auctionItem.currentBid.toString(),
     },
-    actionUrl: stripeSession.url || undefined,
+    actionUrl: checkoutUrl || `/orders/pay/${(paymentRecord as any)._id.toString()}`,
     actionText: 'Pay Now',
   }).catch(err => console.error('Failed to create manual payment auction won notification:', err))
 
-  return { checkoutUrl: stripeSession.url!, auctionItem }
+  return { checkoutUrl, auctionItem }
 }
 
 const LIVE_ITEM_PLACEHOLDER_IMAGE =
@@ -1193,6 +1249,9 @@ const addStreamInventoryItem = async (
     condition?: string
     isGiveaway?: boolean
     images?: string[]
+    /** Pounds, packed. */
+    shippingWeight?: number
+    packageType?: string
   },
 ) => {
   if (!Types.ObjectId.isValid(streamId)) {
@@ -1238,6 +1297,7 @@ const addStreamInventoryItem = async (
       throw new ApiError(StatusCodes.BAD_REQUEST, 'Please choose a valid category.')
     }
     const price = Number(payload.buyNowPrice || payload.startingBid || 0)
+    const weight = Number(payload.shippingWeight)
     product = await Product.create({
       sellerId: new Types.ObjectId(sellerId),
       title: payload.title,
@@ -1248,6 +1308,9 @@ const addStreamInventoryItem = async (
       condition: normalizeCondition(payload.condition),
       allowTrade: false,
       isGiveaway: payload.isGiveaway || false,
+      ...(weight > 0 && Number.isFinite(weight) && { shippingWeight: weight }),
+      ...((PACKAGE_TYPES as readonly string[]).includes(String(payload.packageType)) &&
+        payload.packageType !== 'custom' && { packageType: payload.packageType }),
       status: 'active',
       images:
         payload.images && payload.images.length
@@ -1416,36 +1479,16 @@ const runStreamGiveawayItem = async (
   }
 
   // $0 order so the winner's prize ships like any purchase
-  const winnerAddress = savedDeliveryAddress(winnerUser)
-  const needsAddress = !hasDeliveryAddress(winnerAddress)
-  let giveawayOrder = null
+  let giveawayOrder: any = null
   if (giveawayProduct) {
     try {
-      const giveawayPayload: any = {
-        buyerId: winnerUser._id,
-        sellerId: stream.sellerId,
-        productId: giveawayProduct._id,
-        streamId: stream._id,
-        isGiveaway: true,
-        purchaseType: 'auction_win',
-        paymentStatus: 'paid',
-        deliveryStatus: 'pending',
-        // The winner's saved address, or "N/A" fields they fill in from the
-        // order page; no label can be bought for an address that is not real.
-        shippingAddress: winnerAddress,
-        amountDetails: {
-          itemSubtotal: 0,
-          shipping: 0,
-          taxes: 0,
-          processingFee: 0,
-          charityContribution: 0,
-          totalPaid: 0,
-        },
-      }
-      await initializeOrderShipping(giveawayPayload, giveawayProduct)
-      const [createdOrder] = await Order.create([giveawayPayload])
-      giveawayOrder = createdOrder
-
+      giveawayOrder = await awardGiveawayPrize({
+        streamId: stream._id as any,
+        sellerId: stream.sellerId as any,
+        product: giveawayProduct,
+        winner: winnerUser,
+        title: payload.itemTitle,
+      })
       const newStock = Math.max(0, (giveawayProduct.stock ?? 1) - 1)
       await Product.findByIdAndUpdate(giveawayProduct._id, {
         stock: newStock,
@@ -1466,28 +1509,14 @@ const runStreamGiveawayItem = async (
     buyerId: winnerData.id,
     timestamp: new Date(),
   })
-  if (giveawayOrder) {
-    const orderId = (giveawayOrder as any)._id.toString()
-    NotificationServices.createNotification({
-      userId: winnerData.id,
-      title: 'You won a giveaway',
-      content: needsAddress
-        ? `You won "${payload.itemTitle}". Add your delivery address so the seller can ship it.`
-        : `You won "${payload.itemTitle}". It ships to your saved address.`,
-      type: NotificationType.ORDER_UPDATE,
-      channel: NotificationChannel.PUSH,
-      priority: NotificationPriority.HIGH,
-      metadata: { orderId, streamId, needsAddress: String(needsAddress) },
-      actionUrl: `/orders/${orderId}`,
-      actionText: needsAddress ? 'Add address' : 'View order',
-    }).catch(err => console.error('Failed to notify giveaway winner:', err))
+  if (!giveawayOrder) {
+    io.to(winnerData.id).emit('giveaway-won', {
+      streamId,
+      prizeName: payload.itemTitle,
+      orderId: null,
+      needsAddress: false,
+    })
   }
-  io.to(winnerData.id).emit('giveaway-won', {
-    streamId,
-    prizeName: payload.itemTitle,
-    orderId: (giveawayOrder as any)?._id?.toString() || null,
-    needsAddress,
-  })
 
   return {
     streamId,

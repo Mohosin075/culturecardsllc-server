@@ -161,11 +161,12 @@ const orderRows = async (userId: Types.ObjectId, role: HistoryRole): Promise<His
     if (status === 'paid' && order.shipByDate) row.shipByDate = order.shipByDate
     if (fees) {
       const fee = fees.get(String(order._id)) || 0
-      // Shipping reaches the seller untouched; tax is collected for the
+      // Shipping reaches the seller untouched, except on live-show wins, where
+      // AREIS keeps it to buy the label with. Tax is collected for the
       // authorities and is not the seller's income. A refund (with
       // refund_application_fee) takes the whole sale back.
       row.ariesFee = status === 'refunded' ? 0 : round2(fee)
-      row.net = status === 'refunded' ? 0 : round2(itemPrice + shipping - fee)
+      row.net = status === 'refunded' ? 0 : round2(itemPrice + shipping - Number(a.shippingHeld || 0) - fee)
     }
     return row
   })

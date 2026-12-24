@@ -3,6 +3,8 @@ import { StatusCodes } from 'http-status-codes'
 import { AuctionServices } from './auction.service'
 import { AuctionPaymentServices } from './auctionPayment.service'
 import { AuctionWinIntentServices } from './auctionWinIntent.service'
+import { StreamGiveawayServices } from './streamGiveaway.service'
+import { ShippingServices } from '../shipping/shipping.service'
 import { renderAppBounce } from '../../../helpers/appBounce'
 import catchAsync from '../../../shared/catchAsync'
 import sendResponse from '../../../shared/sendResponse'
@@ -300,6 +302,77 @@ const runStreamGiveawayItem = catchAsync(async (req: Request, res: Response) => 
   })
 })
 
+/** The signed-in user on a route that guests may also use. */
+const optionalUserId = (req: Request): string | undefined => {
+  const header = req.headers.authorization
+  if (!header?.startsWith('Bearer ')) return undefined
+  try {
+    const decoded = jwtHelper.verifyToken(
+      header.split(' ')[1],
+      config.jwt.jwt_secret as Secret,
+    ) as any
+    return decoded.userId || decoded.authId
+  } catch {
+    return undefined
+  }
+}
+
+const startGiveaway = catchAsync(async (req: Request, res: Response) => {
+  const user = req.user as JwtPayload
+  const data = await StreamGiveawayServices.startGiveaway(
+    req.params.streamId,
+    String(user.userId),
+    { productId: req.body?.productId, durationSeconds: req.body?.durationSeconds },
+  )
+  sendResponse(res, { statusCode: StatusCodes.CREATED, success: true, message: 'Giveaway started.', data })
+})
+
+const getCurrentGiveaway = catchAsync(async (req: Request, res: Response) => {
+  const data = await StreamGiveawayServices.getCurrentGiveaway(req.params.streamId, optionalUserId(req))
+  sendResponse(res, {
+    statusCode: StatusCodes.OK,
+    success: true,
+    message: data ? 'Giveaway is open.' : 'No giveaway is running.',
+    data,
+  })
+})
+
+const joinGiveaway = catchAsync(async (req: Request, res: Response) => {
+  const user = req.user as JwtPayload
+  const data = await StreamGiveawayServices.joinGiveaway(
+    req.params.streamId,
+    req.params.giveawayId,
+    String(user.userId),
+  )
+  sendResponse(res, { statusCode: StatusCodes.OK, success: true, message: "You're in!", data })
+})
+
+const drawGiveaway = catchAsync(async (req: Request, res: Response) => {
+  const user = req.user as JwtPayload
+  const data = await StreamGiveawayServices.drawNow(
+    req.params.streamId,
+    req.params.giveawayId,
+    String(user.userId),
+  )
+  sendResponse(res, { statusCode: StatusCodes.OK, success: true, message: 'Winner drawn.', data })
+})
+
+const cancelGiveaway = catchAsync(async (req: Request, res: Response) => {
+  const user = req.user as JwtPayload
+  const data = await StreamGiveawayServices.cancelGiveaway(
+    req.params.streamId,
+    req.params.giveawayId,
+    String(user.userId),
+  )
+  sendResponse(res, { statusCode: StatusCodes.OK, success: true, message: 'Giveaway cancelled.', data })
+})
+
+const getLotShipping = catchAsync(async (req: Request, res: Response) => {
+  const user = req.user as JwtPayload
+  const amount = await ShippingServices.estimateLotShipping(String(user.userId), req.params.productId)
+  sendResponse(res, { statusCode: StatusCodes.OK, success: true, message: 'Shipping estimate.', data: { amount } })
+})
+
 const spinWheel = catchAsync(async (req: Request, res: Response) => {
   const user = req.user as JwtPayload
   const { streamId } = req.params
@@ -444,6 +517,12 @@ export const AuctionControllers = {
   addStreamInventoryItem,
   attachSpinWheelPrize,
   runStreamGiveawayItem,
+  startGiveaway,
+  getCurrentGiveaway,
+  joinGiveaway,
+  drawGiveaway,
+  cancelGiveaway,
+  getLotShipping,
   spinWheel,
   getStreamSales,
   getStreamSummary,

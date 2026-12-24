@@ -1,4 +1,5 @@
 import { AuctionServices } from '../app/modules/auction/auction.service'
+import { StreamGiveawayServices } from '../app/modules/auction/streamGiveaway.service'
 
 /**
  * Auction close sweeper. Runs every 10 seconds.
@@ -18,6 +19,11 @@ export const startAuctionCloseSweeper = () => {
       await AuctionServices.closeOpenAuctions({ graceMs: 5000 })
     } catch (err) {
       console.error('[AuctionClose] sweep failed:', err)
+    }
+    try {
+      await StreamGiveawayServices.sweepGiveaways()
+    } catch (err) {
+      console.error('[Giveaway] sweep failed:', err)
     } finally {
       running = false
     }

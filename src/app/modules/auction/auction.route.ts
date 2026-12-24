@@ -99,6 +99,17 @@ router.post(
   AuctionControllers.runStreamGiveawayItem,
 )
 
+// Timed giveaway: the host starts it, viewers join, the server draws at the end.
+const hostRoles = [USER_ROLES.SELLER, USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN]
+router.get('/stream/:streamId/giveaway/current', AuctionControllers.getCurrentGiveaway)
+router.post('/stream/:streamId/giveaway/start', auth(...hostRoles), AuctionControllers.startGiveaway)
+router.post('/stream/:streamId/giveaway/:giveawayId/join', auth(USER_ROLES.BUYER, USER_ROLES.SELLER), AuctionControllers.joinGiveaway)
+router.post('/stream/:streamId/giveaway/:giveawayId/draw', auth(...hostRoles), AuctionControllers.drawGiveaway)
+router.post('/stream/:streamId/giveaway/:giveawayId/cancel', auth(...hostRoles), AuctionControllers.cancelGiveaway)
+
+// GET /shipping/estimate/:productId — Shipping price shown on the lot while bidding
+router.get('/shipping/estimate/:productId', auth(USER_ROLES.BUYER, USER_ROLES.SELLER), AuctionControllers.getLotShipping)
+
 // POST /item — Register a product as an auction item (seller only)
 router.post(
   '/item',

@@ -45,6 +45,8 @@ export type IOrder = {
     charityContribution: number
     totalPaid: number
     platformFee?: number
+    /** Part of `shipping` that AREIS kept to buy the label with, in dollars. */
+    shippingHeld?: number
   }
   paymentStatus: 'pending' | 'paid' | 'failed' | 'refunded'
   paymentIntentId?: string

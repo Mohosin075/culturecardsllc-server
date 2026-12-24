@@ -282,6 +282,8 @@ export const chargeSavedCardDirect = async (params: {
   sellerId: string
   totalAmount: number
   itemSubtotal: number
+  /** Dollars of `totalAmount` that AREIS keeps to buy the shipping label with. */
+  shippingHeld?: number
   /** A card the buyer picked. Without one, their default card is used. */
   paymentMethodId?: string
   /** Stops a retried request from charging twice. */
@@ -291,6 +293,8 @@ export const chargeSavedCardDirect = async (params: {
   paymentIntentId: string
   stripeAccountId: string
   applicationFeeAmount: number
+  /** AREIS's own cut in cents: the application fee without the shipping. */
+  saleFeeAmount: number
 } | null> => {
   const buyer = await User.findById(params.buyerId).select('stripeCustomerId')
   if (!buyer?.stripeCustomerId) return null
@@ -339,10 +343,12 @@ export const chargeSavedCardDirect = async (params: {
   })
 
   const amountCents = toCents(params.totalAmount)
-  const applicationFeeAmount = Math.min(
+  const heldCents = toCents(params.shippingHeld || 0)
+  const saleFeeAmount = Math.min(
     calculateSaleFee(params.itemSubtotal, fees),
-    amountCents,
+    amountCents - heldCents,
   )
+  const applicationFeeAmount = saleFeeAmount + heldCents
 
   const intent = await stripe.paymentIntents.create(
     {
@@ -372,6 +378,7 @@ export const chargeSavedCardDirect = async (params: {
     paymentIntentId: intent.id,
     stripeAccountId: connectedAccountId,
     applicationFeeAmount,
+    saleFeeAmount,
   }
 }
 

@@ -726,7 +726,7 @@ class DashboardService {
       let pendingPayouts = 0
 
       paidOrders.forEach((o: any) => {
-        const sellerShare = parseFloat(((o.amountDetails?.totalPaid || 0) - feeOfOrder(o)).toFixed(2))
+        const sellerShare = parseFloat(((o.amountDetails?.totalPaid || 0) - (o.amountDetails?.shippingHeld || 0) - feeOfOrder(o)).toFixed(2))
         if (o.deliveryStatus === 'delivered') {
           completedPayouts += sellerShare
         } else {

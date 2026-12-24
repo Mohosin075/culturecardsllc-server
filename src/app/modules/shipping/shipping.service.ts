@@ -8,7 +8,7 @@ import { Product } from '../product/product.model'
 import { Order } from '../order/order.model'
 import { LiveStream } from '../auction/auction.model'
 import { OrderServices } from '../order/order.service'
-import { hasDeliveryAddress } from '../order/orderAddress'
+import { hasDeliveryAddress, savedDeliveryAddress } from '../order/orderAddress'
 import { NotificationServices } from '../notification/notification.service'
 import { notifyUser } from '../notification/notify'
 import {
@@ -70,6 +70,14 @@ const parcelForProduct = (product: {
     weightOz,
   }
 }
+
+/** Several items in one box: weights and heights add up, the base is the largest. */
+const combineParcels = (parcels: Parcel[]): Parcel => ({
+  lengthIn: Math.max(...parcels.map(p => p.lengthIn)),
+  widthIn: Math.max(...parcels.map(p => p.widthIn)),
+  heightIn: parcels.reduce((sum, p) => sum + p.heightIn, 0),
+  weightOz: parcels.reduce((sum, p) => sum + p.weightOz, 0),
+})
 
 // ── Addresses ───────────────────────────────────────────────────────────────
 
@@ -172,6 +180,111 @@ const quoteRatesForProduct = async (input: {
     shipmentId: quote.shipmentId,
     parcel,
     rates: [...quote.rates].sort((a, b) => a.amount - b.amount),
+  }
+}
+
+const cents = (dollars: number) => Math.round(dollars * 100)
+
+/**
+ * What a buyer owes for shipping on one live-show win.
+ *
+ * Everything a buyer wins in a show ships in one box, so each win pays only
+ * what it adds: the price of the box with this item in it, less the shipping
+ * they already paid on earlier wins. The first win pays the full label; the
+ * total never exceeds what one label costs. Giveaway prizes are not charged.
+ */
+const quoteShowWinShipping = async (input: {
+  sellerId: string
+  buyerId: string
+  streamId?: string
+  product: any
+  /** Orders keep the older street/postalCode address shape. */
+  address: any
+}): Promise<{ amount: number; service: string }> => {
+  const from = await getShipFromAddress(input.sellerId)
+  if (!from) {
+    throw new ApiError(
+      StatusCodes.CONFLICT,
+      'The seller has not set a shipping address yet, so shipping cannot be calculated.',
+    )
+  }
+  const to = orderAddressToShippingAddress(input.address, input.address?.fullName)
+  if (!to) throw new ApiError(StatusCodes.BAD_REQUEST, 'A full shipping address is required.')
+
+  const earlier: any[] = input.streamId
+    ? await Order.find({
+        streamId: input.streamId,
+        sellerId: input.sellerId,
+        buyerId: input.buyerId,
+        paymentStatus: 'paid',
+        deliveryStatus: { $ne: 'cancelled' },
+        isGiveaway: { $ne: true },
+      })
+        .select('productId amountDetails.shipping shippingWeight')
+        .populate('productId', 'shippingWeight packageType packageDimensions')
+        .lean()
+    : []
+
+  const parcel = combineParcels([
+    ...earlier.map(o => parcelForProduct(o.productId || { shippingWeight: o.shippingWeight })),
+    parcelForProduct(input.product || {}),
+  ])
+  const quote = await getShippingProvider().getRates(shipFromToAddress(from), to, parcel)
+  const cheapest = [...quote.rates].sort((a, b) => a.amount - b.amount)[0]
+  if (!cheapest) {
+    throw new ApiError(StatusCodes.BAD_GATEWAY, 'Shipping could not be priced for this address.')
+  }
+  const alreadyPaid = earlier.reduce((sum, o) => sum + cents(o.amountDetails?.shipping || 0), 0)
+  return {
+    amount: Math.max(0, cents(cheapest.amount) - alreadyPaid) / 100,
+    service: cheapest.service,
+  }
+}
+
+// USPS prices by the first three ZIP digits, so viewers in one area share a quote.
+const ESTIMATE_TTL_MS = 30 * 60 * 1000
+const estimates = new Map<string, { at: number; amount: Promise<number> }>()
+
+/**
+ * The shipping price shown on a lot while people bid. An estimate for this
+ * item alone; the exact price is worked out when the buyer pays. Null when it
+ * cannot be known yet (no saved address, or the carrier did not answer).
+ */
+const estimateLotShipping = async (userId: string, productId: string): Promise<number | null> => {
+  if (!Types.ObjectId.isValid(productId)) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, 'Invalid product id.')
+  }
+  const [user, product] = await Promise.all([
+    User.findById(userId).select('shipFromAddress address fullName name').lean(),
+    Product.findById(productId)
+      .select('sellerId shippingWeight packageType packageDimensions')
+      .lean(),
+  ])
+  if (!product) throw new ApiError(StatusCodes.NOT_FOUND, 'Product not found.')
+  const to = orderAddressToShippingAddress(savedDeliveryAddress(user))
+  const from = await getShipFromAddress(String(product.sellerId))
+  if (!to || !from) return null
+
+  const parcel = parcelForProduct(product as any)
+  const key = [from.zip.slice(0, 5), to.zip.slice(0, 3), ...Object.values(parcel)].join('|')
+  const now = Date.now()
+  let hit = estimates.get(key)
+  if (!hit || now - hit.at > ESTIMATE_TTL_MS) {
+    if (estimates.size > 2000) estimates.clear()
+    hit = {
+      at: now,
+      amount: getShippingProvider()
+        .getRates(shipFromToAddress(from), to, parcel)
+        .then(q => Math.min(...q.rates.map(r => r.amount))),
+    }
+    estimates.set(key, hit)
+  }
+  try {
+    const amount = await hit.amount
+    return Number.isFinite(amount) ? amount : null
+  } catch {
+    estimates.delete(key)
+    return null
   }
 }
 
@@ -426,10 +539,7 @@ const buyLabelForOrder = async (
             shippingWeight: (item.productId as any)?.shippingWeight || item.shippingWeight,
           }),
         )
-        parcel.weightOz = itemParcels.reduce((sum, item) => sum + item.weightOz, 0)
-        parcel.lengthIn = Math.max(...itemParcels.map(item => item.lengthIn))
-        parcel.widthIn = Math.max(...itemParcels.map(item => item.widthIn))
-        parcel.heightIn = itemParcels.reduce((sum, item) => sum + item.heightIn, 0)
+        Object.assign(parcel, combineParcels(itemParcels))
       }
     }
     const fromAddress = shipFromToAddress(from)
@@ -717,6 +827,8 @@ export const ShippingServices = {
   getShipFromAddress,
   setShipFromAddress,
   quoteRatesForProduct,
+  quoteShowWinShipping,
+  estimateLotShipping,
   buyLabelForOrder,
   voidLabelForOrder,
   setOrderDeliveryAddress,

@@ -44,6 +44,9 @@ export const createAuctionWinOrder = async (args: {
   const { meta, totalPaid, paymentIntentId, stripeAccountId, platformFee, mongoSession, afterCommit, shippingOverride } = args
   const product = await Product.findById(meta.productId).session(mongoSession)
   if (product) {
+    // Shipping is charged with the win and kept by AREIS to buy the label.
+    const shipping = Math.min(Number(meta.shippingCents) || 0, Math.round(totalPaid * 100)) / 100
+    const itemSubtotal = Math.round((totalPaid - shipping) * 100) / 100
     const buyerUser = await User.findById(meta.winnerId).session(mongoSession)
     const shippingAddress = shippingOverride || savedDeliveryAddress(buyerUser)
 
@@ -63,14 +66,16 @@ export const createAuctionWinOrder = async (args: {
       deliveryStatus: 'pending' as const,
       shippingAddress,
       amountDetails: {
-        itemSubtotal: totalPaid,
-        shipping: 0,
+        itemSubtotal,
+        shipping,
         taxes: 0,
         processingFee: 0,
         charityContribution: 0,
         totalPaid: totalPaid,
-        platformFee,
+        platformFee: Math.max(0, Math.round((platformFee - shipping) * 100) / 100),
+        shippingHeld: shipping,
       },
+      ...(meta.shippingService && { shippingService: meta.shippingService }),
     }
 
     await initializeOrderShipping(orderPayload, product)
@@ -86,7 +91,7 @@ export const createAuctionWinOrder = async (args: {
     PartnerService.recordCommissionForOrder({
       buyerId: meta.winnerId,
       orderId: (order as any)._id.toString(),
-      transactionAmount: totalPaid,
+      transactionAmount: itemSubtotal,
     }).catch(err => console.error('Partner commission error in webhook:', err))
 
     // Decrement product stock by 1; mark status as sold only when remaining stock reaches 0

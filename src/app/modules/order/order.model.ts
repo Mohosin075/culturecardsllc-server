@@ -47,6 +47,9 @@ const OrderSchema = new Schema<IOrder>(
       totalPaid: { type: Number, required: true, min: 0 },
       // AREIS's cut (Stripe application fee) taken from this sale, in dollars.
       platformFee: { type: Number, default: 0, min: 0 },
+      // Shipping the buyer paid that AREIS kept to buy the label with. It never
+      // reached the seller, so it is not part of the seller's earnings.
+      shippingHeld: { type: Number, default: 0, min: 0 },
     },
     paymentStatus: {
       type: String,
