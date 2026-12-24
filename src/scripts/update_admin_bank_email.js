@@ -36,9 +36,6 @@ import {
   CreditCard,
 } from "lucide-react";
 import { api } from "@/app/lib/api";
-import { createRequire } from 'module';
-
-const require = createRequire(import.meta.url);
 interface Partner {
   _id: string;
   name: string;
