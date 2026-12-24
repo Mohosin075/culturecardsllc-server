@@ -1,7 +1,7 @@
 import { StatusCodes } from 'http-status-codes'
 import { ILoginData } from '../../../interfaces/auth'
 import ApiError from '../../../errors/ApiError'
-import { USER_STATUS } from '../../../enum/user'
+import { USER_ROLES, USER_STATUS } from '../../../enum/user'
 import { User } from '../user/user.model'
 import { AuthHelper } from './auth.helper'
 import { generateOtp } from '../../../utils/crypto'
@@ -11,13 +11,49 @@ import { emailTemplate } from '../../../shared/emailTemplate'
 import { emailHelper } from '../../../helpers/emailHelper'
 // import { emailQueue } from '../../../helpers/bull-mq-producer'
 
+const ADMIN_MAX_WRONG_PASSWORDS = 5
+const ADMIN_LOCK_MS = 10 * 60 * 1000
+
+export const isAdminAccount = (user: Pick<IUser, 'roles'>): boolean =>
+  (user.roles || []).some(
+    role => role === USER_ROLES.ADMIN || role === USER_ROLES.SUPER_ADMIN,
+  )
+
+/** Refuses an admin sign-in while the account is locked. */
+export const assertAdminNotLocked = (user: IUser): void => {
+  const until = user.authentication?.restrictionLeftAt
+  if (!until || new Date() >= new Date(until)) return
+  const minutes = Math.ceil((new Date(until).getTime() - Date.now()) / 60000)
+  throw new ApiError(
+    StatusCodes.TOO_MANY_REQUESTS,
+    `Too many incorrect password attempts. Try again in ${minutes} minutes.`,
+  )
+}
+
+/** Counts a wrong admin password; every fifth one locks sign-in for 10 minutes. */
+export const recordWrongAdminPassword = async (user: IUser): Promise<void> => {
+  const updated = await User.findByIdAndUpdate(
+    user._id,
+    { $inc: { 'authentication.wrongLoginAttempts': 1 } },
+    { new: true },
+  ).select('+authentication.wrongLoginAttempts')
+  const attempts = updated?.authentication?.wrongLoginAttempts || 0
+  if (attempts < ADMIN_MAX_WRONG_PASSWORDS) return
+  await User.findByIdAndUpdate(user._id, {
+    $set: {
+      'authentication.restrictionLeftAt': new Date(Date.now() + ADMIN_LOCK_MS),
+      'authentication.wrongLoginAttempts': 0,
+    },
+  })
+}
+
 const handleLoginLogic = async (
   payload: ILoginData,
   isUserExist: IUser,
 ): Promise<IAuthResponse> => {
-  const { authentication, verified, status, password } = isUserExist
-
-  const { restrictionLeftAt, wrongLoginAttempts = 0 } = authentication || {}
+  const { verified, status, password } = isUserExist
+  // Customers are never locked out for wrong passwords; admin accounts are.
+  const isAdmin = isAdminAccount(isUserExist)
 
   if (!verified) {
     //send otp to user
@@ -62,17 +98,7 @@ const handleLoginLogic = async (
     )
   }
 
-  if (status === USER_STATUS.INACTIVE) {
-    if (restrictionLeftAt && new Date() < restrictionLeftAt) {
-      const remainingMinutes = Math.ceil(
-        (restrictionLeftAt.getTime() - Date.now()) / 60000,
-      )
-      throw new ApiError(
-        StatusCodes.TOO_MANY_REQUESTS,
-        `You are restricted to login for ${remainingMinutes} minutes`,
-      )
-    }
-  }
+  if (isAdmin) assertAdminNotLocked(isUserExist)
 
   const isPasswordMatched = await User.isPasswordMatched(
     payload.password,
@@ -80,36 +106,7 @@ const handleLoginLogic = async (
   )
 
   if (!isPasswordMatched) {
-    if (!isUserExist.authentication) {
-      isUserExist.authentication = {} as any
-    }
-    const currentAttempts = wrongLoginAttempts || 0
-    const newAttempts = currentAttempts + 1
-    isUserExist.authentication.wrongLoginAttempts = newAttempts
-
-    if (newAttempts >= 5) {
-      isUserExist.status = USER_STATUS.INACTIVE
-      isUserExist.authentication.restrictionLeftAt = new Date(
-        Date.now() + 10 * 60 * 1000,
-      ) // restriction for 10 minutes
-    }
-
-    await User.findByIdAndUpdate(isUserExist._id, {
-      $set: {
-        status: isUserExist.status,
-        'authentication.restrictionLeftAt':
-          isUserExist.authentication.restrictionLeftAt || null,
-        'authentication.wrongLoginAttempts': newAttempts,
-      },
-    })
-
-    if (isUserExist.status === USER_STATUS.INACTIVE) {
-      throw new ApiError(
-        StatusCodes.TOO_MANY_REQUESTS,
-        'Too many incorrect password attempts. Your account has been restricted for 10 minutes.',
-      )
-    }
-
+    if (isAdmin) await recordWrongAdminPassword(isUserExist)
     throw new ApiError(
       StatusCodes.BAD_REQUEST,
       'Incorrect password, please try again.',

@@ -179,6 +179,39 @@ export type DirectChargeResult = {
   /** The mobile Stripe SDK must be pointed at this account. */
   stripeAccountId: string
   applicationFeeAmount: number
+  /** AREIS's own cut in cents: the application fee without the shipping. */
+  saleFeeAmount: number
+}
+
+/**
+ * Sales tax the app and web add to a Buy Now purchase (5% of the item price).
+ * It belongs to the seller, so it is not part of the shipping AREIS holds.
+ */
+const BUY_NOW_TAX_RATE = 0.05
+
+/**
+ * The shipping part of a Buy Now total, in dollars. The app and web send only
+ * the total: item + shipping + tax.
+ */
+export const buyNowShipping = (totalAmount: number, itemSubtotal: number): number => {
+  const tax = Math.round(itemSubtotal * BUY_NOW_TAX_RATE * 100) / 100
+  return Math.max(0, Math.round((totalAmount - itemSubtotal - tax) * 100) / 100)
+}
+
+/**
+ * What a sale's Stripe charge says about the money: AREIS's own cut and the
+ * shipping it holds for the label, in dollars.
+ */
+export const chargeSplit = (intent: {
+  application_fee_amount?: number | null
+  metadata?: Record<string, string> | null
+}): { platformFee: number; shippingHeld: number } => {
+  const feeCents = intent.application_fee_amount || 0
+  const heldCents = Math.min(
+    feeCents,
+    Math.max(0, Math.round(Number(intent.metadata?.areisShippingHeldCents) || 0)),
+  )
+  return { platformFee: (feeCents - heldCents) / 100, shippingHeld: heldCents / 100 }
 }
 
 /**
@@ -192,6 +225,8 @@ export const createDirectChargeIntent = async (params: {
   totalAmount: number
   /** Item price only — the marketplace fee is calculated on this. */
   itemSubtotal: number
+  /** Dollars of `totalAmount` that AREIS keeps to buy the shipping label with. */
+  shippingHeld?: number
   currency?: string
   metadata?: Record<string, string>
 }): Promise<DirectChargeResult> => {
@@ -205,10 +240,12 @@ export const createDirectChargeIntent = async (params: {
   const amountCents = toCents(params.totalAmount)
   // Never let the fee exceed the charge (possible if an admin sets a silly
   // rate, or on a $0 giveaway order).
-  const applicationFeeAmount = Math.min(
+  const heldCents = Math.min(toCents(params.shippingHeld || 0), amountCents)
+  const saleFeeAmount = Math.min(
     calculateSaleFee(params.itemSubtotal, fees),
-    amountCents,
+    amountCents - heldCents,
   )
+  const applicationFeeAmount = saleFeeAmount + heldCents
 
   const ephemeralKey = await stripe.ephemeralKeys.create(
     { customer: customerId },
@@ -229,6 +266,8 @@ export const createDirectChargeIntent = async (params: {
         areisSellerId: params.sellerId,
         areisPlatformFeeCents: String(applicationFeeAmount),
         ...params.metadata,
+        // Last, so the request's own metadata cannot change it.
+        areisShippingHeldCents: String(heldCents),
       },
     },
     { stripeAccount: connectedAccountId },
@@ -241,6 +280,7 @@ export const createDirectChargeIntent = async (params: {
     paymentIntentId: paymentIntent.id,
     stripeAccountId: connectedAccountId,
     applicationFeeAmount,
+    saleFeeAmount,
   }
 }
 
@@ -364,6 +404,8 @@ export const chargeSavedCardDirect = async (params: {
         areisSellerId: params.sellerId,
         areisPlatformFeeCents: String(applicationFeeAmount),
         ...params.metadata,
+        // Last, so the request's own metadata cannot change it.
+        areisShippingHeldCents: String(heldCents),
       },
     },
     {
@@ -515,6 +557,8 @@ export const MarketplaceCharge = {
   retrievePaymentIntentAnywhere,
   findChargeAccount,
   refundMarketplacePayment,
+  buyNowShipping,
+  chargeSplit,
   getFeeSettings,
   calculateSaleFee,
   grossUpForStripe,

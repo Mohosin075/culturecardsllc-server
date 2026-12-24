@@ -340,6 +340,8 @@ const quickStartAuctionItem = async (
     timerDuration?: number
     bidIncrement?: number
     suddenDeath?: boolean
+    shippingWeight?: number
+    packageType?: string
   },
   sellerId: string,
 ): Promise<IAuctionItem> => {
@@ -405,6 +407,23 @@ const quickStartAuctionItem = async (
   const running = await AuctionItem.exists({ productId: product._id, status: 'active' })
   if (running) {
     throw new ApiError(StatusCodes.CONFLICT, 'This item is already being auctioned.')
+  }
+
+  // Listings from before weights were asked for have none. The app and web ask
+  // the host for it here. Older app versions cannot, so for them shipping
+  // still falls back to DEFAULT_WEIGHT_LB rather than refusing the lot.
+  if (!((product.shippingWeight || 0) > 0) && (payload.shippingWeight || 0) > 0) {
+    const packageType = String(payload.packageType || '')
+    await Product.updateOne(
+      { _id: product._id },
+      {
+        $set: {
+          shippingWeight: payload.shippingWeight,
+          ...((PACKAGE_TYPES as readonly string[]).includes(packageType) &&
+            packageType !== 'custom' && { packageType }),
+        },
+      },
+    )
   }
 
   // The host chooses the bid step (e.g. $1, $5, $0.50); $1 if not given.

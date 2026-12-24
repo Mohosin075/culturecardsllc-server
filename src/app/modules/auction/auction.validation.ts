@@ -47,6 +47,9 @@ const createAuctionItemSchema = z.object({
       .min(5, 'Timer must be at least 5 seconds')
       .optional(),
     suddenDeath: z.boolean().optional(),
+    /** Pounds, packed. Saved on an item that has no weight yet. */
+    shippingWeight: z.number().positive().max(70).optional(),
+    packageType: z.string().max(40).optional(),
   }),
 })
 
@@ -103,6 +106,9 @@ const quickStartAuctionSchema = z.object({
       .min(5, 'Timer must be at least 5 seconds')
       .optional(),
     suddenDeath: z.boolean().optional(),
+    /** Pounds, packed. Saved on an item that has no weight yet. */
+    shippingWeight: z.number().positive().max(70).optional(),
+    packageType: z.string().max(40).optional(),
   }),
 })
 

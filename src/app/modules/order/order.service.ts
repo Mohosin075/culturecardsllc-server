@@ -225,6 +225,7 @@ const createOrder = async (payload: Partial<IOrder>): Promise<IOrder> => {
   // if the client supplies a Stripe PaymentIntent that actually succeeded,
   // covers the amount, and has not been used by another order.
   payload.paymentStatus = 'pending'
+  if (payload.amountDetails) payload.amountDetails.shippingHeld = 0
   if (payload.paymentIntentId) {
     const alreadyUsed = await Order.exists({ paymentIntentId: payload.paymentIntentId })
     if (alreadyUsed) {
@@ -257,8 +258,11 @@ const createOrder = async (payload: Partial<IOrder>): Promise<IOrder> => {
       payload.paymentStatus = 'paid'
       if (payload.amountDetails) {
         payload.amountDetails.totalPaid = intent.amount_received / 100
-        // AREIS's real cut, as Stripe took it (0 on platform charges).
-        payload.amountDetails.platformFee = (intent.application_fee_amount || 0) / 100
+        // AREIS's real cut, as Stripe took it (0 on platform charges), and the
+        // shipping it holds to buy the label with.
+        const split = MarketplaceCharge.chargeSplit(intent)
+        payload.amountDetails.platformFee = split.platformFee
+        payload.amountDetails.shippingHeld = split.shippingHeld
       }
     }
   }

@@ -10,7 +10,12 @@ import { emailTemplate } from '../../../../shared/emailTemplate'
 import cryptoToken, { generateOtp } from '../../../../utils/crypto'
 import bcrypt from 'bcrypt'
 import { ILoginData } from '../../../../interfaces/auth'
-import { AuthCommonServices, authResponse } from '../common'
+import {
+  assertAdminNotLocked,
+  AuthCommonServices,
+  authResponse,
+  recordWrongAdminPassword,
+} from '../common'
 import { jwtHelper } from '../../../../helpers/jwtHelper'
 import { JwtPayload } from 'jsonwebtoken'
 import { IUser } from '../../user/user.interface'
@@ -172,16 +177,25 @@ const adminLogin = async (payload: ILoginData): Promise<IAuthResponse> => {
     )
   }
 
+  assertAdminNotLocked(isUserExist as any)
   const isPasswordMatch = await AuthHelper.isPasswordMatched(
     payload.password,
     isUserExist.password as string,
   )
   if (!isPasswordMatch) {
+    await recordWrongAdminPassword(isUserExist as any)
     throw new ApiError(
       StatusCodes.UNAUTHORIZED,
       'Please try again with correct credentials.',
     )
   }
+
+  await User.findByIdAndUpdate(isUserExist._id, {
+    $set: {
+      'authentication.restrictionLeftAt': null,
+      'authentication.wrongLoginAttempts': 0,
+    },
+  })
 
   // The dashboard always signs in as the admin role, even when the same
   // account also buys or sells in the app (its activeRole may be seller).

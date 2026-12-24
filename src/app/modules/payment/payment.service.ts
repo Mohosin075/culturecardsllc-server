@@ -133,6 +133,7 @@ const createCheckoutSession = async (
         sellerId: product.sellerId.toString(),
         totalAmount,
         itemSubtotal,
+        shippingHeld: MarketplaceCharge.buyNowShipping(totalAmount, itemSubtotal),
         currency: payload.currency || 'usd',
         metadata: {
           productId: String(productId),
@@ -154,7 +155,7 @@ const createCheckoutSession = async (
           productId: String(productId),
           sellerId: product.sellerId.toString(),
           stripeAccountId: charge.stripeAccountId,
-          platformFeeCents: charge.applicationFeeAmount,
+          platformFeeCents: charge.saleFeeAmount,
           ...payload.metadata,
         },
       })
@@ -165,7 +166,7 @@ const createCheckoutSession = async (
         customer: charge.customer,
         paymentIntentId: charge.paymentIntentId,
         stripeAccountId: charge.stripeAccountId,
-        platformFee: charge.applicationFeeAmount / 100,
+        platformFee: charge.saleFeeAmount / 100,
         publishableKey: config.stripe.publishableKey,
       }
     }
@@ -435,6 +436,7 @@ const createPaymentIntent = async (
           sellerId: String(product.sellerId),
           totalAmount: payableAmount,
           itemSubtotal,
+          shippingHeld: MarketplaceCharge.buyNowShipping(payableAmount, itemSubtotal),
           paymentMethodId: payload.paymentMethodId,
           metadata,
         })
@@ -463,7 +465,7 @@ const createPaymentIntent = async (
           ...metadata,
           sellerId: String(product.sellerId),
           stripeAccountId: charge.stripeAccountId,
-          platformFeeCents: charge.applicationFeeAmount,
+          platformFeeCents: charge.saleFeeAmount,
           usedSavedCard: true,
         },
       })

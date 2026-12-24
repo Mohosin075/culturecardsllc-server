@@ -4,7 +4,7 @@ import config from '../../../config'
 import Product from '../product/product.model'
 import { User } from '../user/user.model'
 import { LiveStream } from '../auction/auction.model'
-import { generateOpenGraphHtml } from './deeplink.utils'
+import { generateOpenGraphHtml, SHARE_PAGE_CSP, WEB_BASE_URL } from './deeplink.utils'
 
 const getAndroidAssetLinks = (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'application/json')
@@ -67,6 +67,7 @@ const getTradePreview = async (req: Request, res: Response) => {
       : `${baseUrl}${rawImage.startsWith('/') ? '' : '/'}${rawImage}`
     const pageUrl = `${baseUrl}/trade/${productId}`
     const deepLink = `culturecards://trade/${productId}`
+    const webUrl = `${WEB_BASE_URL}/product/${productId}`
 
     const html = generateOpenGraphHtml({
       title,
@@ -74,11 +75,13 @@ const getTradePreview = async (req: Request, res: Response) => {
       image,
       pageUrl,
       deepLink,
+      webUrl,
       buttonText: 'Open in AREIS App',
       isAvatar: false,
     })
 
     res.setHeader('Content-Type', 'text/html')
+    res.setHeader('Content-Security-Policy', SHARE_PAGE_CSP)
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600')
     res.status(200).send(html)
   } catch (error) {
@@ -111,6 +114,7 @@ const getProfilePreview = async (req: Request, res: Response) => {
       : `${baseUrl}${rawImage.startsWith('/') ? '' : '/'}${rawImage}`
     const pageUrl = `${baseUrl}/profile/${userId}`
     const deepLink = `culturecards://profile/${userId}`
+    const webUrl = `${WEB_BASE_URL}/u/${userId}`
 
     const html = generateOpenGraphHtml({
       title,
@@ -118,11 +122,13 @@ const getProfilePreview = async (req: Request, res: Response) => {
       image,
       pageUrl,
       deepLink,
+      webUrl,
       buttonText: 'Open Profile in AREIS',
       isAvatar: true,
     })
 
     res.setHeader('Content-Type', 'text/html')
+    res.setHeader('Content-Security-Policy', SHARE_PAGE_CSP)
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600')
     res.status(200).send(html)
   } catch (error) {
@@ -158,6 +164,7 @@ const getLivePreview = async (req: Request, res: Response) => {
       : `${baseUrl}${rawImage.startsWith('/') ? '' : '/'}${rawImage}`
     const pageUrl = `${baseUrl}/live/${streamId}`
     const deepLink = `culturecards://live/${streamId}`
+    const webUrl = `${WEB_BASE_URL}/live/${streamId}`
 
     const html = generateOpenGraphHtml({
       title,
@@ -165,11 +172,13 @@ const getLivePreview = async (req: Request, res: Response) => {
       image,
       pageUrl,
       deepLink,
+      webUrl,
       buttonText: 'Watch Live in AREIS',
       isAvatar: false,
     })
 
     res.setHeader('Content-Type', 'text/html')
+    res.setHeader('Content-Security-Policy', SHARE_PAGE_CSP)
     res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120')
     res.status(200).send(html)
   } catch (error) {
@@ -187,6 +196,7 @@ const getSignupPreview = async (req: Request, res: Response) => {
     const queryStr = promo ? `?promo=${encodeURIComponent(promo)}` : ''
     const pageUrl = `${baseUrl}/signup${queryStr}`
     const deepLink = `culturecards://signup${queryStr}`
+    const webUrl = `${WEB_BASE_URL}/signup${queryStr}`
 
     const html = generateOpenGraphHtml({
       title: promo ? `Join AREIS with Code ${promo}` : 'Join AREIS',
@@ -196,11 +206,13 @@ const getSignupPreview = async (req: Request, res: Response) => {
       image: `${baseUrl}/uploads/default-card.png`,
       pageUrl,
       deepLink,
+      webUrl,
       buttonText: 'Open in AREIS App',
       isAvatar: false,
     })
 
     res.setHeader('Content-Type', 'text/html')
+    res.setHeader('Content-Security-Policy', SHARE_PAGE_CSP)
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600')
     res.status(200).send(html)
   } catch (error) {

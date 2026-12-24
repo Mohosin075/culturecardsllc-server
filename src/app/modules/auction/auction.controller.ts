@@ -100,6 +100,8 @@ const createAuctionItem = catchAsync(async (req: Request, res: Response) => {
       timerDuration: req.body.timerDuration,
       bidIncrement: req.body.bidIncrement,
       suddenDeath: req.body.suddenDeath === true,
+      shippingWeight: req.body.shippingWeight,
+      packageType: req.body.packageType,
     },
     user.userId,
   )
