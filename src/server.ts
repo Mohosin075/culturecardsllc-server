@@ -76,7 +76,10 @@ async function main() {
 
     // Socket.IO setup
     io = new SocketServer(server, {
-      pingTimeout: 60000,
+      // A dead phone connection is noticed in about 25 seconds, not 85, so the
+      // app can reconnect while the show is still going.
+      pingInterval: 10000,
+      pingTimeout: 15000,
       cors: {
         origin: socketCorsOrigin,
         credentials: true,

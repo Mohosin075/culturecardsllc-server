@@ -129,11 +129,13 @@ const createAuctionItem = catchAsync(async (req: Request, res: Response) => {
 const getAuctionItemsByStream = catchAsync(async (req: Request, res: Response) => {
   const { streamId } = req.params
   const result = await AuctionServices.getAuctionItemsByStream(streamId)
+  const serverNow = new Date()
   sendResponse(res, {
     statusCode: StatusCodes.OK,
     success: true,
     message: 'Auction items fetched successfully.',
-    data: result,
+    // The server's clock, so every phone counts down to the same moment.
+    data: result.map(item => ({ ...(item as any).toObject(), serverNow })),
   })
 })
 

@@ -247,6 +247,13 @@ const socket = (io: Server) => {
 
           const stream = await LiveStream.findById(streamId)
 
+          // The show ended while this phone was disconnected: tell it now.
+          if (stream?.status === 'ended') {
+            socket.leave(streamRoom)
+            socket.emit('stream-ended', { streamId, status: 'ended' })
+            return
+          }
+
           if (stream) {
             if ((socket as any).userId && stream.sellerId.toString() === (socket as any).userId) {
               ;(socket as any).isStreamHost = true
