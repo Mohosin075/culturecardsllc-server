@@ -18,6 +18,8 @@ import { PartnerService } from '../partner/partner.service'
 import { notifySellerOfNewOrder } from '../order/order.service'
 import { NotificationType } from '../notification/notification.interface'
 import { notifyUser } from '../notification/notify'
+import { isPlatformSale, orderMoneyFromIntent } from './platformCharge'
+import { SellerPayoutServices } from './sellerPayout.service'
 
 /** AREIS's application fee on a Stripe payment intent, in dollars. */
 const platformFeeOf = (paymentIntent: unknown): number => {
@@ -40,6 +42,8 @@ export const createAuctionWinOrder = async (args: {
   mongoSession: any
   afterCommit: Array<() => Promise<void>>
   shippingOverride?: Record<string, unknown>
+  /** The payment itself, when AREIS charged it; the split is read from it. */
+  intent?: any
 }): Promise<void> => {
   const { meta, totalPaid, paymentIntentId, stripeAccountId, platformFee, mongoSession, afterCommit, shippingOverride } = args
   const product = await Product.findById(meta.productId).session(mongoSession)
@@ -47,6 +51,9 @@ export const createAuctionWinOrder = async (args: {
     // Shipping is charged with the win and kept by AREIS to buy the label.
     const shipping = Math.min(Number(meta.shippingCents) || 0, Math.round(totalPaid * 100)) / 100
     const itemSubtotal = Math.round((totalPaid - shipping) * 100) / 100
+    const money = isPlatformSale(args.intent)
+      ? await orderMoneyFromIntent(args.intent)
+      : null
     const buyerUser = await User.findById(meta.winnerId).session(mongoSession)
     const shippingAddress = shippingOverride || savedDeliveryAddress(buyerUser)
 
@@ -74,7 +81,9 @@ export const createAuctionWinOrder = async (args: {
         totalPaid: totalPaid,
         platformFee: Math.max(0, Math.round((platformFee - shipping) * 100) / 100),
         shippingHeld: shipping,
+        ...money?.amountDetails,
       },
+      ...money?.order,
       ...(meta.shippingService && { shippingService: meta.shippingService }),
     }
 
@@ -86,6 +95,9 @@ export const createAuctionWinOrder = async (args: {
     afterCommit.push(() =>
       notifySellerOfNewOrder(order as any, product.title, product.images?.[0]),
     )
+    afterCommit.push(async () => {
+      await SellerPayoutServices.releaseIfDue(String((order as any)._id))
+    })
 
     // Record partner commission (50/50 split)
     PartnerService.recordCommissionForOrder({
@@ -190,8 +202,14 @@ const handleCheckoutSessionCompleted = async (
         ) {
           await stripe.refunds
             .create(
-              { payment_intent: lookupId, refund_application_fee: true },
-              stripeAccountId ? { stripeAccount: stripeAccountId } : undefined,
+              // Only a payment on the seller's account carries an AREIS fee.
+              stripeAccountId
+                ? { payment_intent: lookupId, refund_application_fee: true }
+                : { payment_intent: lookupId },
+              {
+                idempotencyKey: `duplicate-win-refund-${lookupId}`,
+                ...(stripeAccountId && { stripeAccount: stripeAccountId }),
+              },
             )
             .then(() => console.log(`[AuctionWin] Refunded duplicate checkout payment ${lookupId}`))
             .catch(err => console.error(`[AuctionWin] Duplicate refund failed for ${lookupId}:`, err?.message))
@@ -241,6 +259,7 @@ const handleCheckoutSessionCompleted = async (
           paymentIntentId: lookupId,
           stripeAccountId,
           platformFee: platformFeeOf(sessionWithDetails.payment_intent),
+          intent: sessionWithDetails.payment_intent,
           mongoSession,
           afterCommit,
         })

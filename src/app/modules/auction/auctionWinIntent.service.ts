@@ -5,6 +5,7 @@ import config from '../../../config'
 import ApiError from '../../../errors/ApiError'
 import { Payment } from '../payment/payment.model'
 import { MarketplaceCharge } from '../payment/marketplaceCharge'
+import { isPlatformSale, platformSaleData } from '../payment/platformCharge'
 import { createAuctionWinOrder } from '../payment/webhook.service'
 import { Product } from '../product/product.model'
 import { ShippingServices } from '../shipping/shipping.service'
@@ -17,9 +18,10 @@ import { AuctionItem } from './auction.model'
  *
  * The win already has a pending Payment row (made when the auction closed,
  * together with a Checkout link kept as a fallback). This makes a
- * PaymentIntent for the bid plus shipping on the seller's connected account.
- * AREIS's application fee is its sale fee plus the shipping, so the shipping
- * money is there to buy the label with and the seller gets the item money.
+ * PaymentIntent for the bid plus shipping on the account the win was opened on:
+ * AREIS's own, or (direct charges) the seller's connected account. On a direct
+ * charge AREIS's application fee is its sale fee plus the shipping, so the
+ * shipping money is there to buy the label with.
  * The buyer's shipping address comes from the sheet and is saved on the order.
  *
  * The order is created once the intent has succeeded: right away when the app
@@ -70,10 +72,12 @@ const createWinIntent = async (
     throw new ApiError(StatusCodes.GONE, 'This payment link has expired.')
   }
   const meta = payment.metadata || {}
-  const account: string | undefined = meta.stripeAccountId
-  if (!account) {
+  const onPlatform = meta.chargeModel === 'separate_transfers'
+  const account: string | undefined = onPlatform ? undefined : meta.stripeAccountId
+  if (!account && !onPlatform) {
     throw new ApiError(StatusCodes.CONFLICT, 'The seller cannot take payments right now.')
   }
+  const onAccount = account ? { stripeAccount: account } : undefined
 
   const [product, lot] = await Promise.all([
     Product.findById(meta.productId)
@@ -118,11 +122,23 @@ const createWinIntent = async (
     },
   }
 
+  const sale = onPlatform
+    ? await platformSaleData({
+        buyerId: String(meta.winnerId || userId),
+        sellerId: String(meta.sellerId || ''),
+        itemSubtotal: bidCents / 100,
+        shipping: shippingCents / 100,
+        tax: 0,
+        metadata: intentMeta,
+      })
+    : null
+  const saleMeta = sale ? sale.intentData.metadata : intentMeta
+
   // Reuse an unpaid intent from an earlier attempt so retries don't pile up.
   let intent: any = null
   if (meta.sheetIntentId) {
     try {
-      const existing = await stripe.paymentIntents.retrieve(meta.sheetIntentId, {}, { stripeAccount: account })
+      const existing = await stripe.paymentIntents.retrieve(meta.sheetIntentId, {}, onAccount)
       if (existing.status === 'succeeded') {
         await fulfillWinIntent(existing.id, account)
         throw new ApiError(StatusCodes.CONFLICT, 'This win is already paid.')
@@ -130,8 +146,12 @@ const createWinIntent = async (
       if (existing.status !== 'canceled' && existing.amount === amountCents) {
         intent = await stripe.paymentIntents.update(
           existing.id,
-          { shipping, metadata: intentMeta, application_fee_amount: applicationFee },
-          { stripeAccount: account },
+          {
+            shipping,
+            metadata: saleMeta,
+            ...(!sale && { application_fee_amount: applicationFee }),
+          },
+          onAccount,
         )
       }
     } catch (err: any) {
@@ -144,13 +164,13 @@ const createWinIntent = async (
       {
         amount: amountCents,
         currency: 'usd',
-        application_fee_amount: applicationFee,
+        ...(sale ? sale.intentData : { application_fee_amount: applicationFee }),
         automatic_payment_methods: { enabled: true },
         description: `Auction win`,
         shipping,
-        metadata: intentMeta,
+        metadata: saleMeta,
       },
-      { stripeAccount: account },
+      onAccount,
     )
   }
 
@@ -189,9 +209,13 @@ const createWinIntent = async (
   }
 }
 
-/** Creates the order for a succeeded win intent. Safe to call more than once. */
-const fulfillWinIntent = async (intentId: string, account: string): Promise<'paid' | 'pending'> => {
-  const intent: any = await stripe.paymentIntents.retrieve(intentId, {}, { stripeAccount: account })
+/**
+ * Creates the order for a succeeded win intent. Safe to call more than once.
+ * `account` is the seller's account on a direct charge, nothing on AREIS's own.
+ */
+const fulfillWinIntent = async (intentId: string, account?: string): Promise<'paid' | 'pending'> => {
+  const onAccount = account ? { stripeAccount: account } : undefined
+  const intent: any = await stripe.paymentIntents.retrieve(intentId, {}, onAccount)
   if (intent.status !== 'succeeded') return 'pending'
   const meta = (intent.metadata || {}) as Record<string, string>
   if (meta.purchaseType !== 'auction_win' || !meta.paymentRecordId) return 'pending'
@@ -202,6 +226,17 @@ const fulfillWinIntent = async (intentId: string, account: string): Promise<'pai
   try {
     const payment: any = await Payment.findById(meta.paymentRecordId).session(mongoSession)
     if (!payment) throw new Error(`Payment ${meta.paymentRecordId} not found`)
+    // On AREIS's own account every kind of payment lives side by side, so only
+    // one this server made for this win may settle it. (Not just the newest:
+    // changing the address makes a new one, and the first may still be paid.)
+    if (
+      !account &&
+      (!isPlatformSale(intent) ||
+        meta.areisBuyerId !== String(payment.userId) ||
+        meta.areisItemCents !== String(Math.round(Number(payment.amount) * 100)))
+    ) {
+      throw new Error(`Payment ${intent.id} was not made for win ${meta.paymentRecordId}`)
+    }
     if (payment.status === 'succeeded') {
       await mongoSession.commitTransaction()
       return 'paid'
@@ -225,6 +260,7 @@ const fulfillWinIntent = async (intentId: string, account: string): Promise<'pai
       paymentIntentId: intent.id,
       stripeAccountId: account,
       platformFee: (intent.application_fee_amount || 0) / 100,
+      intent,
       mongoSession,
       afterCommit,
       shippingOverride: validAddress(saved) ? saved : undefined,
@@ -244,7 +280,7 @@ const fulfillWinIntent = async (intentId: string, account: string): Promise<'pai
   const sessionId = (await Payment.findById(meta.paymentRecordId).lean() as any)?.metadata?.checkoutSessionId
   if (sessionId) {
     stripe.checkout.sessions
-      .expire(sessionId, {}, { stripeAccount: account })
+      .expire(sessionId, {}, onAccount)
       .catch(() => {})
   }
   return 'paid'
@@ -256,7 +292,7 @@ const confirmWinIntent = async (userId: string, paymentId: string) => {
   if (payment.status === 'succeeded') return { status: 'paid' as const }
   const intentId = payment.metadata?.sheetIntentId
   const account = payment.metadata?.stripeAccountId
-  if (!intentId || !account) {
+  if (!intentId || (!account && payment.metadata?.chargeModel !== 'separate_transfers')) {
     throw new ApiError(StatusCodes.BAD_REQUEST, 'No in-app payment was started for this win.')
   }
   return { status: await fulfillWinIntent(intentId, account) }

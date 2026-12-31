@@ -16,47 +16,34 @@ import { User } from '../user/user.model'
 import config from '../../../config'
 import stripe from '../../../config/stripe'
 
+import { Order } from '../order/order.model'
+import { OrderRefundServices } from './orderRefund.service'
 import { Product } from '../product/product.model'
 import { MarketplaceCharge } from './marketplaceCharge'
+import { chargeSavedCard, createSaleIntent, resolveSaleAmounts } from './platformCharge'
+import { getOrCreateStripeCustomer, isMissingCustomer } from './platformCustomer'
 import { WebhookService } from './webhook.service'
 import { emailHelper } from '../../../helpers/emailHelper'
 import { generatePDFInvoice } from '../../../helpers/invoiceHelper'
 import { escapeRegex } from '../../../helpers/escapeRegex'
 
-/** The stored customer belongs to other Stripe keys, or was deleted. */
-const isMissingCustomer = (err: any) =>
-  err?.code === 'resource_missing' ||
-  /no such customer/i.test(err?.message || '')
 
-const getOrCreateStripeCustomer = async (userData: any): Promise<string> => {
-  let customerId = userData.stripeCustomerId
-  if (customerId) {
-    try {
-      const existing: any = await stripe.customers.retrieve(customerId)
-      if (existing?.deleted) customerId = undefined
-    } catch (err: any) {
-      if (isMissingCustomer(err)) {
-        customerId = undefined
-      } else {
-        throw err
-      }
-    }
+const SERVER_METADATA =
+  /^(areis.*|paymentRecordId|chargeModel|stripeAccountId|sheetIntentId|checkoutSessionId)$/i
+
+/**
+ * The app's own notes on a payment, without the keys this server uses to
+ * decide what a payment was for: those must never come from a request.
+ */
+const appMetadata = (sent: unknown): Record<string, string> => {
+  const metadata: Record<string, string> = {}
+  for (const [key, value] of Object.entries((sent as Record<string, unknown>) || {})) {
+    if (SERVER_METADATA.test(key) || value === undefined || value === null) continue
+    if (typeof value !== 'object') metadata[key] = String(value)
   }
-
-  if (!customerId) {
-    const customer = await stripe.customers.create({
-      email: userData.email,
-      name: userData.fullName || userData.name || '',
-      metadata: { userId: userData._id.toString() },
-    })
-    customerId = customer.id
-    userData.stripeCustomerId = customerId
-    await userData.save()
-  }
-
-  return customerId
+  if (metadata.purchaseType === 'auction_win') metadata.purchaseType = 'buy_now'
+  return metadata
 }
-
 
 const createCheckoutSession = async (
   user: JwtPayload,
@@ -76,7 +63,7 @@ const createCheckoutSession = async (
       throw new ApiError(StatusCodes.NOT_FOUND, 'User not found')
     }
 
-    // ── Marketplace sale → direct charge on the seller's account ──────────
+    // ── Marketplace sale → charged as STRIPE_CHARGE_MODEL says ────────────
     //
     // The seller is resolved from the product, never taken from the request,
     // and the item price comes from the product record so the marketplace fee
@@ -103,7 +90,7 @@ const createCheckoutSession = async (
         )
       }
 
-      // Product purchases must settle on the seller's connected account.
+      // Either way of charging needs an account the seller can be paid on.
       const payableAccount =
         await MarketplaceCharge.findPayableConnectedAccount(
           product?.sellerId?.toString(),
@@ -128,17 +115,23 @@ const createCheckoutSession = async (
         )
       }
 
-      const charge = await MarketplaceCharge.createDirectChargeIntent({
-        buyerId: user.userId.toString(),
-        sellerId: product.sellerId.toString(),
+      const { shipping, tax } = resolveSaleAmounts({
         totalAmount,
         itemSubtotal,
-        shippingHeld: MarketplaceCharge.buyNowShipping(totalAmount, itemSubtotal),
+        shipping: payload.shipping,
+        tax: payload.tax,
+      })
+      const charge = await createSaleIntent({
+        buyerId: user.userId.toString(),
+        sellerId: product.sellerId.toString(),
+        itemSubtotal,
+        shipping,
+        tax,
         currency: payload.currency || 'usd',
         metadata: {
           productId: String(productId),
           ...(payload.orderId && { orderId: payload.orderId.toString() }),
-          ...(payload.metadata as Record<string, string>),
+          ...appMetadata(payload.metadata),
         },
       })
 
@@ -152,11 +145,14 @@ const createCheckoutSession = async (
         paymentIntentId: charge.paymentIntentId,
         status: 'pending',
         metadata: {
+          ...appMetadata(payload.metadata),
+          // Last, so the request's own metadata cannot change where a refund
+          // goes or what the fee was.
           productId: String(productId),
           sellerId: product.sellerId.toString(),
           stripeAccountId: charge.stripeAccountId,
+          chargeModel: charge.chargeModel,
           platformFeeCents: charge.saleFeeAmount,
-          ...payload.metadata,
         },
       })
 
@@ -189,7 +185,7 @@ const createCheckoutSession = async (
         ...(payload.bookingId && { bookingId: payload.bookingId.toString() }),
         ...(payload.orderId && { orderId: payload.orderId.toString() }),
         ...(payload.tradeOfferId && { tradeOfferId: payload.tradeOfferId.toString() }),
-        ...payload.metadata,
+        ...appMetadata(payload.metadata),
       },
     })
 
@@ -209,7 +205,7 @@ const createCheckoutSession = async (
         ...(payload.bookingId && { bookingId: payload.bookingId.toString() }),
         ...(payload.orderId && { orderId: payload.orderId.toString() }),
         ...(payload.tradeOfferId && { tradeOfferId: payload.tradeOfferId.toString() }),
-        ...payload.metadata,
+        ...appMetadata(payload.metadata),
       },
     })
 
@@ -424,19 +420,24 @@ const createPaymentIntent = async (
 
       const metadata: Record<string, string> = {
         purchaseType: 'buy_now',
+        ...appMetadata(payload.metadata),
+        // The product charged for is the one priced above, whatever was sent.
         productId: String(product._id),
       }
-      for (const [key, value] of Object.entries((payload.metadata as Record<string, unknown>) || {})) {
-        if (value !== undefined && value !== null && typeof value !== 'object') metadata[key] = String(value)
-      }
-      let charge: Awaited<ReturnType<typeof MarketplaceCharge.chargeSavedCardDirect>> = null
+      const { shipping, tax } = resolveSaleAmounts({
+        totalAmount: payableAmount,
+        itemSubtotal,
+        shipping: payload.shipping,
+        tax: payload.tax,
+      })
+      let charge: Awaited<ReturnType<typeof chargeSavedCard>> = null
       try {
-        charge = await MarketplaceCharge.chargeSavedCardDirect({
+        charge = await chargeSavedCard({
           buyerId: String(user.userId),
           sellerId: String(product.sellerId),
-          totalAmount: payableAmount,
           itemSubtotal,
-          shippingHeld: MarketplaceCharge.buyNowShipping(payableAmount, itemSubtotal),
+          shipping,
+          tax,
           paymentMethodId: payload.paymentMethodId,
           metadata,
         })
@@ -465,6 +466,7 @@ const createPaymentIntent = async (
           ...metadata,
           sellerId: String(product.sellerId),
           stripeAccountId: charge.stripeAccountId,
+          chargeModel: charge.chargeModel,
           platformFeeCents: charge.saleFeeAmount,
           usedSavedCard: true,
         },
@@ -493,7 +495,7 @@ const createPaymentIntent = async (
         ...(payload.bookingId && { bookingId: payload.bookingId.toString() }),
         ...(payload.orderId && { orderId: payload.orderId.toString() }),
         ...(payload.tradeOfferId && { tradeOfferId: payload.tradeOfferId.toString() }),
-        ...payload.metadata,
+        ...appMetadata(payload.metadata),
       },
     }
 
@@ -527,7 +529,7 @@ const createPaymentIntent = async (
         ...(payload.orderId && { orderId: payload.orderId.toString() }),
         ...(payload.tradeOfferId && { tradeOfferId: payload.tradeOfferId.toString() }),
         usedSavedCard: !!payload.paymentMethodId,
-        ...payload.metadata,
+        ...appMetadata(payload.metadata),
       },
     })
 
@@ -754,11 +756,15 @@ const refundPayment = async (
   id: string,
   reason?: string,
 ): Promise<IPayment> => {
-  if (!Types.ObjectId.isValid(id)) {
+  // The admin payments page lists payments by their Stripe id (pi_...).
+  const byStripeId = id.startsWith('pi_')
+  if (!byStripeId && !Types.ObjectId.isValid(id)) {
     throw new ApiError(StatusCodes.BAD_REQUEST, 'Invalid Payment ID')
   }
 
-  const payment = await Payment.findById(id)
+  const payment = byStripeId
+    ? await Payment.findOne({ paymentIntentId: id })
+    : await Payment.findById(id)
   if (!payment) {
     throw new ApiError(StatusCodes.NOT_FOUND, 'Payment not found')
   }
@@ -785,20 +791,42 @@ const refundPayment = async (
       }
     }
 
-    // Marketplace charges live on the seller's connected account; the
-    // reversal has to be issued there, against the seller's balance.
-    const refund = await MarketplaceCharge.refundMarketplacePayment({
+    // A sale AREIS charged is refunded through its order, so the seller's
+    // payout is stopped or taken back with it.
+    const platformOrder = await Order.findOne({
       paymentIntentId: refundPaymentIntentId,
-      stripeAccountId: await MarketplaceCharge.findChargeAccount({
-        paymentIntentId: refundPaymentIntentId,
-        recordedAccountId: payment.metadata?.stripeAccountId as
-          | string
-          | undefined,
-        sellerId: payment.metadata?.sellerId as string | undefined,
-      }),
-      amount: payment.amount,
-      reason: reason ? 'requested_by_customer' : 'duplicate',
+      chargeModel: 'separate_transfers',
     })
+    let refundId: string | undefined
+    if (platformOrder) {
+      refundId = (await OrderRefundServices.refundOrder(platformOrder)).refundId
+      platformOrder.paymentStatus = 'refunded'
+      if (platformOrder.deliveryStatus !== 'delivered') {
+        platformOrder.deliveryStatus = 'cancelled'
+        platformOrder.cancelReason = 'Refunded by AREIS'
+      }
+      await platformOrder.save()
+      await Product.updateOne(
+        { _id: platformOrder.productId },
+        { $inc: { stock: 1 }, $set: { status: 'active' } },
+      )
+    } else {
+      // Marketplace charges live on the seller's connected account; the
+      // reversal has to be issued there, against the seller's balance.
+      const refund = await MarketplaceCharge.refundMarketplacePayment({
+        paymentIntentId: refundPaymentIntentId,
+        stripeAccountId: await MarketplaceCharge.findChargeAccount({
+          paymentIntentId: refundPaymentIntentId,
+          recordedAccountId: payment.metadata?.stripeAccountId as
+            | string
+            | undefined,
+          sellerId: payment.metadata?.sellerId as string | undefined,
+        }),
+        amount: payment.amount,
+        reason: reason ? 'requested_by_customer' : 'duplicate',
+      })
+      refundId = refund.id
+    }
 
     const dbSession = await Payment.startSession()
     dbSession.startTransaction()
@@ -806,12 +834,12 @@ const refundPayment = async (
     let result: IPayment | null = null
     try {
       result = await Payment.findByIdAndUpdate(
-        id,
+        payment._id,
         {
           status: 'refunded',
           refundAmount: payment.amount,
           refundReason: reason,
-          metadata: { ...payment.metadata, refundId: refund.id },
+          metadata: { ...payment.metadata, refundId },
         },
         { new: true, runValidators: true, session: dbSession },
       ).populate('userId', 'name email')

@@ -4,7 +4,8 @@ import { Types } from 'mongoose'
 import Stripe from 'stripe'
 import ApiError from '../../../errors/ApiError'
 import { Order } from '../order/order.model'
-import { MarketplaceCharge } from '../payment/marketplaceCharge'
+import { OrderRefundServices } from '../payment/orderRefund.service'
+import { SellerPayoutServices } from '../payment/sellerPayout.service'
 import { Payment } from '../payment/payment.model'
 import { Product } from '../product/product.model'
 import { DisputeRecord, RefundRequest } from './refund.model'
@@ -166,25 +167,34 @@ const listRefundRequestsForAdmin = async (
   }))
 }
 
+/** An undecided request holds the seller's payout; look again once it is decided. */
+const recheckPayout = (orderId: unknown): void => {
+  SellerPayoutServices.releaseIfDue(String(orderId)).catch(err =>
+    console.error(`Payout check failed for order ${orderId}:`, err?.message),
+  )
+}
+
 /**
  * Approve a refund: reverse the charge on whichever account it was made on.
  *
- * On a marketplace sale that is the seller's connected account, so the money
- * comes out of the seller's balance — exactly what the spec asks. AREIS's
- * application fee is handed back too on a full refund, so a reversed sale
- * earns the platform nothing; on a partial refund the fee is kept, since the
- * sale did partly happen.
+ * Charged on the seller's account: the money comes out of the seller's balance,
+ * and AREIS's fee is handed back too on a full refund (kept on a partial one).
+ * Charged by AREIS: the buyer is refunded by AREIS, and the seller's payout is
+ * cancelled, reduced or taken back to match.
+ *
+ * A request Stripe refused can be approved again. `coverShortfall` refunds the
+ * buyer even when the seller's balance is too low to take their share back.
  */
 const approveRefundRequest = async (
   requestId: string,
   adminId: string,
-  options: { amount?: number; note?: string } = {},
+  options: { amount?: number; note?: string; coverShortfall?: boolean } = {},
 ): Promise<IRefundRequest> => {
   const request = await RefundRequest.findById(requestId)
   if (!request) {
     throw new ApiError(StatusCodes.NOT_FOUND, 'Refund request not found.')
   }
-  if (request.status !== 'pending') {
+  if (request.status !== 'pending' && request.status !== 'failed') {
     throw new ApiError(
       StatusCodes.BAD_REQUEST,
       `This request has already been ${request.status}.`,
@@ -209,28 +219,25 @@ const approveRefundRequest = async (
     )
   }
 
-  const isFullRefund = amount >= orderTotal - 0.005
-
-  let stripeAccountId: string | null = null
+  let isFullRefund = false
   try {
-    stripeAccountId = await MarketplaceCharge.findChargeAccount({
-      paymentIntentId: order.paymentIntentId,
-      recordedAccountId: order.stripeAccountId,
-      sellerId: order.sellerId?.toString(),
-    })
-    const refund = await MarketplaceCharge.refundMarketplacePayment({
-      paymentIntentId: order.paymentIntentId,
-      stripeAccountId,
+    const refund = await OrderRefundServices.refundOrder(order, {
       amount,
       reason: toStripeReason(request.reason),
-      refundApplicationFee: isFullRefund,
+      coverShortfall: options.coverShortfall,
+      // The same decision sent twice refunds once; a new try after a refusal
+      // is a new decision.
+      idempotencyKey: `refund-request-${request._id}-${request.reviewedAt?.getTime() || 0}`,
     })
 
-    request.refundId = refund.id
+    isFullRefund = refund.isFull
+    request.refundId = refund.refundId
     request.refundedAmount = amount
-    request.stripeAccountId = stripeAccountId || undefined
+    request.stripeAccountId = refund.stripeAccountId || undefined
     request.status = 'approved'
   } catch (error: any) {
+    // Nothing was tried (order busy, amount too high): leave the request open.
+    if (error instanceof ApiError) throw error
     // Record the failure instead of leaving the request stuck as pending,
     // so an admin can see why and retry.
     request.status = 'failed'
@@ -268,6 +275,7 @@ const approveRefundRequest = async (
       },
     },
   )
+  recheckPayout(order._id)
 
   // A fully refunded item goes back on sale.
   if (isFullRefund && order.productId) {
@@ -316,6 +324,7 @@ const rejectRefundRequest = async (
   request.reviewedBy = new Types.ObjectId(adminId)
   request.reviewedAt = new Date()
   await request.save()
+  recheckPayout(request.orderId)
 
   notifyUser(
     request.buyerId,
@@ -337,7 +346,8 @@ const rejectRefundRequest = async (
  * On direct charges the dispute is raised against the seller's connected
  * account and Stripe takes the money from their balance, so AREIS is
  * recording rather than paying. `stripeAccountId` comes from the webhook
- * event's `account` field.
+ * event's `account` field. On sales AREIS charged there is no such account,
+ * and the seller's payout follows the outcome of the dispute.
  */
 const recordDisputeFromWebhook = async (
   dispute: Stripe.Dispute,
@@ -381,11 +391,20 @@ const recordDisputeFromWebhook = async (
     { upsert: true, new: true },
   )
 
+  const chargedByAreis = order?.chargeModel === 'separate_transfers'
+  if (order && chargedByAreis) {
+    await OrderRefundServices.applyDispute(String(order._id), dispute)
+  }
+
   if (isNew && order?.sellerId) {
     notifyUser(
       order.sellerId,
       'A buyer disputed a payment',
-      `The buyer's bank opened a $${(dispute.amount / 100).toFixed(2)} dispute on one of your orders. Check your Stripe dashboard to respond.`,
+      `The buyer's bank opened a $${(dispute.amount / 100).toFixed(2)} dispute on one of your orders. ${
+        chargedByAreis
+          ? 'AREIS will answer it. Your payout for this order waits until it is settled.'
+          : 'Check your Stripe dashboard to respond.'
+      }`,
       NotificationType.DISPUTE,
       { orderId: String(order._id) },
     )

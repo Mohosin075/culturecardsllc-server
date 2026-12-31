@@ -65,6 +65,31 @@ const OrderSchema = new Schema<IOrder>(
     stripeAccountId: {
       type: String,
     },
+    // No value means `direct`. See order.interface for what each field holds.
+    chargeModel: { type: String, enum: ['direct', 'separate_transfers'] },
+    stripeChargeId: { type: String },
+    stripeFeeAmount: { type: Number, min: 0 },
+    stripeFeeEstimated: { type: Boolean },
+    sellerNetAmount: { type: Number, min: 0 },
+    refundedAmount: { type: Number, min: 0 },
+    disputeLostAmount: { type: Number, min: 0 },
+    transferId: { type: String },
+    transferStatus: {
+      type: String,
+      enum: ['held', 'pending', 'transferred', 'reversed', 'failed'],
+    },
+    transferError: { type: String },
+    transferAmount: { type: Number, min: 0 },
+    transferReversedAmount: { type: Number, min: 0 },
+    transferredAt: { type: Date },
+    transferCheckedAt: { type: Date },
+    transferAttempt: { type: Number },
+    refundAttempt: { type: Number },
+    refundLockedAt: { type: Date },
+    payoutBlockedReason: { type: String },
+    settledDisputeIds: { type: [String], default: undefined },
+    deliveryConfirmedBy: { type: String, enum: ['carrier', 'buyer', 'admin'] },
+    payoutReleasedBy: { type: String },
     shippingAddress: {
       street: { type: String, required: true },
       city: { type: String, required: true },
@@ -140,6 +165,9 @@ const OrderSchema = new Schema<IOrder>(
 )
 
 OrderSchema.index({ streamId: 1, sellerId: 1, buyerId: 1, paymentStatus: 1, createdAt: 1 })
+
+// Orders whose seller is still to be paid (sellerPayoutCron).
+OrderSchema.index({ transferStatus: 1, transferCheckedAt: 1 }, { sparse: true })
 
 // Performance Phase 2 (docs/PERFORMANCE_AUDIT.md section 6): additive, non-unique.
 OrderSchema.index({ paymentIntentId: 1 }, { sparse: true }) // duplicate-order check on create (not unique yet)

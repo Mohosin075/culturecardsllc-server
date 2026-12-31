@@ -1,6 +1,8 @@
 import { Request, Response } from 'express'
 import { StatusCodes } from 'http-status-codes'
+import { Types } from 'mongoose'
 import { OrderServices } from './order.service'
+import { SellerPayoutServices } from '../payment/sellerPayout.service'
 import catchAsync from '../../../shared/catchAsync'
 import sendResponse from '../../../shared/sendResponse'
 import ApiError from '../../../errors/ApiError'
@@ -15,6 +17,37 @@ import {
 const isAdmin = (user: JwtPayload) =>
   user?.role === USER_ROLES.ADMIN || user?.role === USER_ROLES.SUPER_ADMIN
 
+/** What passes between AREIS and the seller; not the buyer's business. */
+const SELLER_ONLY_FIELDS = [
+  'stripeChargeId',
+  'stripeFeeAmount',
+  'stripeFeeEstimated',
+  'sellerNetAmount',
+  'disputeLostAmount',
+  'transferId',
+  'transferStatus',
+  'transferError',
+  'transferAmount',
+  'transferReversedAmount',
+  'transferredAt',
+  'transferCheckedAt',
+  'transferAttempt',
+  'refundAttempt',
+  'refundLockedAt',
+  'payoutBlockedReason',
+  'settledDisputeIds',
+  'payoutReleasedBy',
+]
+
+/** The order as this person may see it. */
+const visibleTo = (user: JwtPayload, order: any) => {
+  const buyer = String(order?.buyerId?._id ?? order?.buyerId)
+  if (isAdmin(user) || buyer !== String(user.userId || user.authId)) return order
+  const seen = typeof order.toJSON === 'function' ? order.toJSON() : { ...order }
+  for (const field of SELLER_ONLY_FIELDS) delete seen[field]
+  return seen
+}
+
 const createOrder = catchAsync(async (req: Request, res: Response) => {
   const user = req.user as JwtPayload
   // Security: buyer is always the authenticated user. Seller, payment status
@@ -25,7 +58,7 @@ const createOrder = catchAsync(async (req: Request, res: Response) => {
     statusCode: StatusCodes.CREATED,
     success: true,
     message: 'Order created and payment processed successfully.',
-    data: result,
+    data: visibleTo(user, result),
   })
 })
 
@@ -49,7 +82,7 @@ const getOrdersForUser = catchAsync(async (req: Request, res: Response) => {
     statusCode: StatusCodes.OK,
     success: true,
     message: 'Orders retrieved successfully.',
-    data: result,
+    data: result.map(order => visibleTo(user, order)),
   })
 })
 
@@ -110,7 +143,7 @@ const getOrderById = catchAsync(async (req: Request, res: Response) => {
     statusCode: StatusCodes.OK,
     success: true,
     message: 'Order details fetched successfully.',
-    data: result,
+    data: visibleTo(user, result),
   })
 })
 
@@ -137,11 +170,40 @@ const updateOrderJourney = catchAsync(async (req: Request, res: Response) => {
     statusCode: StatusCodes.OK,
     success: true,
     message: 'Shipment checkpoint update pushed successfully.',
+    data: visibleTo(user, result),
+  })
+})
+
+const listPayouts = catchAsync(async (req: Request, res: Response) => {
+  const result = await SellerPayoutServices.listPayouts(req.query)
+  sendResponse(res, {
+    statusCode: StatusCodes.OK,
+    success: true,
+    message: 'Seller payouts retrieved successfully.',
+    data: result,
+  })
+})
+
+const releasePayout = catchAsync(async (req: Request, res: Response) => {
+  const user = req.user as JwtPayload
+  if (!Types.ObjectId.isValid(req.params.id)) {
+    throw new ApiError(StatusCodes.BAD_REQUEST, 'Invalid Order ID')
+  }
+  const result = await SellerPayoutServices.releaseByAdmin(
+    req.params.id,
+    String(user.userId || user.authId),
+  )
+  sendResponse(res, {
+    statusCode: StatusCodes.OK,
+    success: true,
+    message: 'Payout sent to the seller.',
     data: result,
   })
 })
 
 export const OrderControllers = {
+  listPayouts,
+  releasePayout,
   createOrder,
   getOrdersForUser,
   getOrderHistory,

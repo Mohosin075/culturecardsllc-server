@@ -2,6 +2,9 @@ import { Model, Types } from 'mongoose'
 
 export type IPaymentPayload = {
   amount: number
+  /** Dollars of `amount` that are shipping and tax. Older apps leave them out. */
+  shipping?: number
+  tax?: number
   bookingId?: string
   orderId?: string
   tradeOfferId?: string

@@ -18,6 +18,22 @@ const systemSettingsSchema = new Schema<ISystemSettingsDocument>(
       stripePercent: { type: Number, default: 2.9 },
       stripeFlatFee: { type: Number, default: 0.3 },
     },
+    payoutRules: {
+      releaseTrigger: {
+        type: String,
+        enum: ['delivered', 'in_transit'],
+        default: 'delivered',
+      },
+      trustedSellerEnabled: { type: Boolean, default: true },
+      trustedReleaseTrigger: {
+        type: String,
+        enum: ['delivered', 'in_transit', 'immediate'],
+        default: 'in_transit',
+      },
+      trustedMinDeliveredSales: { type: Number, default: 500, min: 1 },
+      trustedMaxRefundPercent: { type: Number, default: 3, min: 0, max: 100 },
+      trustedMaxDisputePercent: { type: Number, default: 0.75, min: 0, max: 100 },
+    },
     tradeRules: {
       materialFee: { type: Number, default: 2 },
       paymentWindowHours: { type: Number, default: 48 },

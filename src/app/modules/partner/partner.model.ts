@@ -41,14 +41,15 @@ const PartnerEarningSchema = new Schema<IPartnerEarning>(
   },
 )
 
-// Idempotency: Prevent duplicate earnings on webhook retries
+// Idempotency: Prevent duplicate earnings on webhook retries. MongoDB refuses
+// `$ne` in a partial index, so rows without an order / trade are left out by type.
 PartnerEarningSchema.index(
   { partnerId: 1, orderId: 1 },
-  { unique: true, partialFilterExpression: { orderId: { $exists: true, $ne: null } } },
+  { unique: true, partialFilterExpression: { orderId: { $type: 'objectId' } } },
 )
 PartnerEarningSchema.index(
   { partnerId: 1, tradeOfferId: 1 },
-  { unique: true, partialFilterExpression: { tradeOfferId: { $exists: true, $ne: null } } },
+  { unique: true, partialFilterExpression: { tradeOfferId: { $type: 'objectId' } } },
 )
 PartnerEarningSchema.index({ partnerId: 1, createdAt: -1 })
 PartnerEarningSchema.index({ createdAt: 1 })

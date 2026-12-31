@@ -10,6 +10,7 @@ import { TradeFulfillment } from './app/modules/trade/tradeFulfillment.service'
 import { RefundServices } from './app/modules/refund/refund.service'
 import { ShippingServices } from './app/modules/shipping/shipping.service'
 import { AuctionWinIntentServices } from './app/modules/auction/auctionWinIntent.service'
+import { isPlatformSale } from './app/modules/payment/platformCharge'
 
 const webhookApp = express()
 
@@ -83,7 +84,9 @@ webhookApp.post(
 
       // Chargebacks. On direct charges the dispute belongs to the seller's
       // connected account and Stripe takes the money from their balance, so
-      // AREIS is recording what happened rather than paying for it.
+      // AREIS is recording what happened rather than paying for it. On sales
+      // AREIS charged, Stripe takes it from AREIS, so the seller's payout is
+      // stopped, and taken back if the dispute is lost.
       // `event.account` is the connected account the dispute was raised on.
       if (event.type.startsWith('charge.dispute.')) {
         try {
@@ -93,6 +96,8 @@ webhookApp.post(
           )
         } catch (err) {
           console.error('[Dispute] Failed to record dispute:', err)
+          // AREIS's own money: have Stripe send it again.
+          if (!(event as any).account) throw err
         }
       }
 
@@ -112,8 +117,13 @@ webhookApp.post(
             console.error('[TradeSettlement] webhook handling failed:', err)
           }
         }
-        // Auction win paid in the app (PaymentSheet on the seller's account).
-        if (intent?.metadata?.purchaseType === 'auction_win' && intent.id && (event as any).account) {
+        // Auction win paid in the app (PaymentSheet), on the seller's account
+        // or on AREIS's own.
+        if (
+          intent?.metadata?.purchaseType === 'auction_win' &&
+          intent.id &&
+          ((event as any).account || isPlatformSale(intent))
+        ) {
           await AuctionWinIntentServices.fulfillWinIntent(intent.id, (event as any).account).catch(err =>
             console.error('[AuctionWin] webhook fulfil failed:', err?.message),
           )

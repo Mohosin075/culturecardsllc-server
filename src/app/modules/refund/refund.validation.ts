@@ -22,6 +22,8 @@ const reviewRefundRequestZodSchema = z.object({
     /** Lets an admin approve less than the buyer asked for. */
     amount: z.number().positive().optional(),
     note: z.string().trim().max(1000).optional(),
+    /** Refund even if the seller's share cannot be taken back; AREIS pays it. */
+    coverShortfall: z.boolean().optional(),
   }),
 })
 

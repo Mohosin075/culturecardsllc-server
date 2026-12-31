@@ -8,6 +8,7 @@ import { Product } from '../product/product.model'
 import { Order } from '../order/order.model'
 import { LiveStream } from '../auction/auction.model'
 import { OrderServices } from '../order/order.service'
+import { SellerPayoutServices } from '../payment/sellerPayout.service'
 import { hasDeliveryAddress, savedDeliveryAddress } from '../order/orderAddress'
 import { NotificationServices } from '../notification/notification.service'
 import { notifyUser } from '../notification/notify'
@@ -743,7 +744,14 @@ const applyTrackingToOrder = async (
     order.trackingDetails.estimatedDelivery = update.estimatedDelivery
   }
   if (order.shipment) order.shipment.trackingStatus = update.status
+  if (update.status === 'delivered' && !order.deliveryConfirmedBy) {
+    order.deliveryConfirmedBy = 'carrier'
+  }
   await order.save()
+  // Sent even when the order's stage does not change below.
+  SellerPayoutServices.releaseIfDue(String(order._id)).catch(err =>
+    console.error(`Payout check failed for order ${order._id}:`, err?.message),
+  )
 
   if (stageChanged && nextDelivery) {
     await OrderServices.updateOrderJourney(

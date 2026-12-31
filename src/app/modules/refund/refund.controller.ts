@@ -73,14 +73,17 @@ const approveRefundRequest = catchAsync(async (req: Request, res: Response) => {
   const result = await RefundServices.approveRefundRequest(
     req.params.id,
     admin.userId,
-    { amount: req.body?.amount, note: req.body?.note },
+    {
+      amount: req.body?.amount,
+      note: req.body?.note,
+      coverShortfall: req.body?.coverShortfall === true,
+    },
   )
 
   sendResponse(res, {
     statusCode: StatusCodes.OK,
     success: true,
-    message:
-      'Refund approved. Stripe has reversed the charge from the seller’s balance.',
+    message: 'Refund approved. The buyer’s money is on its way back.',
     data: result,
   })
 })

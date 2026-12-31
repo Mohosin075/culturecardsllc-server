@@ -2,6 +2,25 @@ import { Schema, Document } from 'mongoose'
 
 export type IPurchaseType = 'auction_win' | 'buy_now' | 'trade_swap'
 
+/**
+ * `direct`: charged on the seller's Stripe account (every order before the
+ * AREIS-charged flow, and orders with no value). `separate_transfers`: charged
+ * by AREIS, which sends the seller their part later.
+ */
+export type IChargeModel = 'direct' | 'separate_transfers'
+
+/**
+ * Where the seller's part of an AREIS-charged order is.
+ * held → pending (being sent) → transferred. `failed` is retried. `reversed`
+ * means the buyer got everything back, so nothing is owed any more.
+ */
+export type ITransferStatus =
+  | 'held'
+  | 'pending'
+  | 'transferred'
+  | 'reversed'
+  | 'failed'
+
 export type IDeliveryStatus = 'pending' | 'shipped' | 'delivered' | 'cancelled'
 
 export type IJourneyUpdate = {
@@ -56,6 +75,41 @@ export type IOrder = {
    * same account the charge lives on.
    */
   stripeAccountId?: string
+  chargeModel?: IChargeModel
+  /** The fields below are only set on `separate_transfers` orders. */
+  stripeChargeId?: string
+  /** Stripe's processing fee on the whole payment, in dollars. */
+  stripeFeeAmount?: number
+  /** True until Stripe reports the real fee. */
+  stripeFeeEstimated?: boolean
+  /** The seller's part at the time of sale, in dollars, before any refund. */
+  sellerNetAmount?: number
+  /** Dollars of this order refunded to the buyer. */
+  refundedAmount?: number
+  /** Dollars the buyer's bank took back from AREIS in lost disputes. */
+  disputeLostAmount?: number
+  transferId?: string
+  transferStatus?: ITransferStatus
+  transferError?: string
+  /** Dollars sent to the seller, and dollars taken back afterwards. */
+  transferAmount?: number
+  transferReversedAmount?: number
+  transferredAt?: Date
+  /** Last time the transfer state changed or was looked at. */
+  transferCheckedAt?: Date
+  /** Goes up when Stripe refuses, so a retry is a new request to Stripe. */
+  transferAttempt?: number
+  refundAttempt?: number
+  /** Set while a refund is running, so no transfer can start in the middle. */
+  refundLockedAt?: Date
+  /** An open dispute stops the payout. */
+  payoutBlockedReason?: string
+  /** Disputes already settled against the seller's part. */
+  settledDisputeIds?: string[]
+  /** Who proved delivery. The seller saying so is not proof. */
+  deliveryConfirmedBy?: 'carrier' | 'buyer' | 'admin'
+  /** The admin who sent the money by hand. */
+  payoutReleasedBy?: string
   shippingAddress: {
     street: string
     city: string

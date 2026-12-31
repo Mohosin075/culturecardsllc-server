@@ -6,6 +6,8 @@ import { TradeSettlement } from '../trade/tradeSettlement.model'
 import { TradeOffer } from '../trade/trade.model'
 import { SellerApplication } from '../seller/seller.model'
 import { StripeConnectService } from '../seller/stripeConnect.service'
+import { givenBackCents, sellerPayableCents } from '../payment/sellerPayout.service'
+import { ITransferStatus } from './order.interface'
 
 /**
  * Sales and purchase history.
@@ -44,6 +46,14 @@ export type HistoryRow = {
   ariesFee?: number
   /** Seller rows only: what the seller keeps (0 once refunded). */
   net?: number
+  /**
+   * Seller rows of AREIS-charged sales only: what else came off, and whether
+   * the money has been sent.
+   */
+  shippingHeld?: number
+  stripeFee?: number
+  refundedAmount?: number
+  transferStatus?: ITransferStatus
   /** Unshipped orders: the date the seller must ship by. */
   shipByDate?: Date
 }
@@ -121,7 +131,7 @@ const orderRows = async (userId: Types.ObjectId, role: HistoryRole): Promise<His
     paymentStatus: { $in: ['paid', 'refunded'] },
   })
     .select(
-      'buyerId sellerId productId purchaseType isGiveaway amountDetails paymentStatus deliveryStatus paymentIntentId shipByDate createdAt',
+      'buyerId sellerId productId purchaseType isGiveaway amountDetails paymentStatus deliveryStatus paymentIntentId shipByDate createdAt chargeModel stripeFeeAmount sellerNetAmount refundedAmount disputeLostAmount transferStatus',
     )
     .populate('productId', 'title images')
     .populate(role === 'seller' ? 'buyerId' : 'sellerId', 'userName fullName name image photo')
@@ -159,7 +169,15 @@ const orderRows = async (userId: Types.ObjectId, role: HistoryRole): Promise<His
       totalPaid: round2(totalPaid),
     }
     if (status === 'paid' && order.shipByDate) row.shipByDate = order.shipByDate
-    if (fees) {
+    if (fees && order.chargeModel === 'separate_transfers') {
+      // AREIS charged this one: the real split is on the order.
+      row.ariesFee = status === 'refunded' ? 0 : round2(Number(a.platformFee || 0))
+      row.stripeFee = status === 'refunded' ? 0 : round2(Number(order.stripeFeeAmount || 0))
+      row.shippingHeld = round2(Number(a.shippingHeld || 0))
+      row.refundedAmount = givenBackCents(order) / 100
+      row.net = status === 'refunded' ? 0 : sellerPayableCents(order) / 100
+      row.transferStatus = order.transferStatus
+    } else if (fees) {
       const fee = fees.get(String(order._id)) || 0
       // Shipping reaches the seller untouched, except on live-show wins, where
       // AREIS keeps it to buy the label with. Tax is collected for the
@@ -287,6 +305,8 @@ export const getOrderHistory = async (params: {
 
   const monthStart = startOfMonth()
   const live = (r: HistoryRow) => r.status !== 'refunded'
+  const waiting = (r: HistoryRow) =>
+    r.transferStatus === 'held' || r.transferStatus === 'pending' || r.transferStatus === 'failed'
   const amount = (r: HistoryRow) => (params.role === 'seller' ? r.net || 0 : r.totalPaid)
   const sum = (rows: HistoryRow[]) => round2(rows.filter(live).reduce((s, r) => s + amount(r), 0))
 
@@ -300,6 +320,9 @@ export const getOrderHistory = async (params: {
           // refunded until delivery.
           inProgress: sum(all.filter(r => r.status === 'paid' || r.status === 'shipped')),
           completed: sum(all.filter(r => r.status === 'delivered')),
+          // Kept by AREIS until delivery, and already sent to Stripe.
+          heldByAreis: sum(all.filter(waiting)),
+          transferred: sum(all.filter(r => r.transferStatus === 'transferred')),
           salesCount: all.filter(r => live(r) && r.kind !== 'giveaway').length,
           payout,
         }

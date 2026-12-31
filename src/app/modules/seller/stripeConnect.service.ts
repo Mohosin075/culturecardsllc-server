@@ -116,6 +116,12 @@ export const createConnectedAccount = async (params: {
   // Responsibilities match the client's spec: Stripe's processing fee comes
   // out of the seller's proceeds, and Stripe (not AREIS) carries the risk of
   // negative balances. Stripe refuses platform-held losses on this platform.
+  //
+  // PREREQUISITE for STRIPE_CHARGE_MODEL=separate_transfers: Stripe's docs say
+  // to use separate charges and transfers only when the platform is responsible
+  // for negative balances. Get Stripe Support to approve that for this account
+  // first, then change losses_collector here. Ask them what happens to the
+  // accounts already created with 'stripe'.
   const created = await callStripe('account create', () =>
     stripe.rawRequest(
       'POST',

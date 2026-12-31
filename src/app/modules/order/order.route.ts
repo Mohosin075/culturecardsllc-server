@@ -34,6 +34,21 @@ router.get(
   OrderControllers.getOrderHistory,
 )
 
+// GET /payouts — Sellers' parts of AREIS-charged sales (?status=held|failed|...).
+// Must stay above /:id.
+router.get(
+  '/payouts',
+  auth(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
+  OrderControllers.listPayouts,
+)
+
+// POST /:id/release-payout — Pay the seller now, without proof of delivery
+router.post(
+  '/:id/release-payout',
+  auth(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
+  OrderControllers.releasePayout,
+)
+
 // GET /:id — Fetch single order by ID
 router.get(
   '/:id',

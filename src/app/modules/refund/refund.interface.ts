@@ -53,8 +53,9 @@ export type RefundRequestModel = Model<IRefundRequest>
  * A Stripe dispute (chargeback) mirrored locally.
  *
  * On direct charges the dispute belongs to the seller's connected account and
- * the money is taken from their balance, which is the liability split the
- * client asked for. AREIS only needs to know it happened.
+ * the money is taken from their balance, so AREIS only needs to know it
+ * happened. On sales AREIS charged it is taken from AREIS, and the seller's
+ * payout is stopped or taken back (see orderRefund.service).
  */
 export type IDisputeRecord = {
   _id: Types.ObjectId

@@ -9,7 +9,10 @@ import { User } from '../user/user.model'
 /**
  * Marketplace money movement.
  *
- * Every sale is a **direct charge** on the seller's connected account. That is
+ * This file holds the `direct` way of charging (STRIPE_CHARGE_MODEL). The other
+ * way, where AREIS charges and pays the seller later, is in platformCharge.ts.
+ *
+ * Every sale here is a **direct charge** on the seller's connected account. That is
  * what the client's spec requires: Stripe's processing fee comes out of the
  * seller's proceeds rather than AREIS's, and dispute liability sits with the
  * seller. AREIS takes its cut through `application_fee_amount`, which Stripe
@@ -313,6 +316,34 @@ export const clonePaymentMethodToConnectedAccount = async (params: {
 }
 
 /**
+ * The card to charge: the one the buyer picked (it must be theirs), else their
+ * default card, else the first one saved.
+ */
+export const pickSavedCard = async (
+  customerId: string,
+  paymentMethodId?: string,
+): Promise<string | undefined> => {
+  if (paymentMethodId) {
+    const picked = await stripe.paymentMethods.retrieve(paymentMethodId).catch(() => null)
+    const owner = typeof picked?.customer === 'string' ? picked.customer : picked?.customer?.id
+    if (!picked || owner !== customerId) {
+      throw new ApiError(StatusCodes.BAD_REQUEST, 'That card is not saved on your account.')
+    }
+    return picked.id
+  }
+  const customer = await stripe.customers.retrieve(customerId)
+  const preferred = (customer as Stripe.Customer)?.invoice_settings?.default_payment_method
+  const preferredId = typeof preferred === 'string' ? preferred : preferred?.id
+  if (preferredId) return preferredId
+  const methods = await stripe.paymentMethods.list({
+    customer: customerId,
+    type: 'card',
+    limit: 1,
+  })
+  return methods.data[0]?.id
+}
+
+/**
  * Off-session direct charge, used when an auction ends and the winner has a
  * saved card. Returns null when there is no usable card, so the caller can
  * fall back to asking the winner to pay.
@@ -345,30 +376,7 @@ export const chargeSavedCardDirect = async (params: {
   const connectedAccountId = await findPayableConnectedAccount(params.sellerId)
   if (!connectedAccountId) return null
 
-  // The card the buyer picked (it must be theirs), else their default card,
-  // else the first one saved. It used to be the first one saved, which is not
-  // necessarily the card they chose as default.
-  let savedCardId: string | undefined
-  if (params.paymentMethodId) {
-    const picked = await stripe.paymentMethods.retrieve(params.paymentMethodId).catch(() => null)
-    const owner = typeof picked?.customer === 'string' ? picked.customer : picked?.customer?.id
-    if (!picked || owner !== buyer.stripeCustomerId) {
-      throw new ApiError(StatusCodes.BAD_REQUEST, 'That card is not saved on your account.')
-    }
-    savedCardId = picked.id
-  } else {
-    const customer = await stripe.customers.retrieve(buyer.stripeCustomerId)
-    const preferred = (customer as Stripe.Customer)?.invoice_settings?.default_payment_method
-    savedCardId = typeof preferred === 'string' ? preferred : preferred?.id
-    if (!savedCardId) {
-      const methods = await stripe.paymentMethods.list({
-        customer: buyer.stripeCustomerId,
-        type: 'card',
-        limit: 1,
-      })
-      savedCardId = methods.data[0]?.id
-    }
-  }
+  const savedCardId = await pickSavedCard(buyer.stripeCustomerId, params.paymentMethodId)
   if (!savedCardId) return null
 
   const connectedCustomerId = await getOrCreateConnectedCustomer(
@@ -534,6 +542,8 @@ export const refundMarketplacePayment = async (params: {
   amount?: number
   reason?: Stripe.RefundCreateParams.Reason
   refundApplicationFee?: boolean
+  /** Stops a retried refund from paying the buyer twice. */
+  idempotencyKey?: string
 }): Promise<Stripe.Refund> => {
   const body: Stripe.RefundCreateParams = {
     payment_intent: params.paymentIntentId,
@@ -545,10 +555,14 @@ export const refundMarketplacePayment = async (params: {
     body.refund_application_fee = params.refundApplicationFee !== false
     return stripe.refunds.create(body, {
       stripeAccount: params.stripeAccountId,
+      ...(params.idempotencyKey && { idempotencyKey: params.idempotencyKey }),
     })
   }
 
-  return stripe.refunds.create(body)
+  return stripe.refunds.create(
+    body,
+    params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined,
+  )
 }
 
 export const MarketplaceCharge = {

@@ -49,7 +49,7 @@ const reconcile = async (payment: any): Promise<Reconciled> => {
   const account = payment.metadata?.stripeAccountId
   // Paid in the app but the order wasn't made yet (webhook missed): make it.
   const sheetIntentId = payment.metadata?.sheetIntentId
-  if (sheetIntentId && account) {
+  if (sheetIntentId && (account || payment.metadata?.chargeModel === 'separate_transfers')) {
     try {
       if ((await AuctionWinIntentServices.fulfillWinIntent(sheetIntentId, account)) === 'paid') {
         return { state: 'paid' }

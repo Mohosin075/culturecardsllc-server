@@ -20,6 +20,13 @@ import {
   NotificationType,
 } from '../notification/notification.interface'
 import { MarketplaceCharge } from '../payment/marketplaceCharge'
+import {
+  assertPaymentIsFor,
+  isPlatformSale,
+  orderMoneyFromIntent,
+} from '../payment/platformCharge'
+import { SellerPayoutServices } from '../payment/sellerPayout.service'
+import { OrderRefundServices } from '../payment/orderRefund.service'
 import { notifyUser } from '../notification/notify'
 import { runInTransaction } from '../trade/tradeTransaction'
 
@@ -145,7 +152,32 @@ export const notifySellerOfNewOrder = async (
   })
 }
 
-const createOrder = async (payload: Partial<IOrder>): Promise<IOrder> => {
+/** What an app may say about a new order; the rest is decided here. */
+const APP_ORDER_FIELDS = [
+  'buyerId',
+  'sellerId',
+  'productId',
+  'streamId',
+  'purchaseType',
+  'totalPaid',
+  'amountDetails',
+  'shippingAddress',
+  'shippingService',
+  'shippingWeight',
+  'shippingLabelUrl',
+  'trackingDetails',
+  'paymentIntentId',
+  'tradeOfferId',
+] as const
+
+const createOrder = async (request: Partial<IOrder>): Promise<IOrder> => {
+  // Anything else (payout state, delivery proof, ...) must not come from the app.
+  const payload: Partial<IOrder> = {}
+  for (const field of APP_ORDER_FIELDS) {
+    if ((request as any)[field] !== undefined) {
+      ;(payload as any)[field] = (request as any)[field]
+    }
+  }
   const product = await Product.findById(payload.productId)
   if (!product) {
     throw new ApiError(StatusCodes.NOT_FOUND, 'Product not found')
@@ -264,6 +296,18 @@ const createOrder = async (payload: Partial<IOrder>): Promise<IOrder> => {
         payload.amountDetails.platformFee = split.platformFee
         payload.amountDetails.shippingHeld = split.shippingHeld
       }
+      // Charged by AREIS: the split comes from the payment, and the seller's
+      // part waits on the AREIS balance.
+      if (!located.stripeAccountId && isPlatformSale(intent)) {
+        assertPaymentIsFor(intent, {
+          buyerId: String(payload.buyerId),
+          sellerId: String(payload.sellerId),
+          productId: String(product._id),
+        })
+        const money = await orderMoneyFromIntent(intent)
+        Object.assign(payload, money.order)
+        Object.assign(payload.amountDetails!, money.amountDetails)
+      }
     }
   }
 
@@ -286,7 +330,9 @@ const createOrder = async (payload: Partial<IOrder>): Promise<IOrder> => {
         status: 'Order Placed',
         description:
           payload.paymentStatus === 'paid'
-            ? 'Payment confirmed and sent to the seller.'
+            ? payload.chargeModel === 'separate_transfers'
+              ? 'Payment confirmed. AREIS pays the seller after delivery.'
+              : 'Payment confirmed and sent to the seller.'
             : 'Order created, awaiting payment confirmation.',
         timestamp: new Date(),
       },
@@ -375,6 +421,10 @@ const createOrder = async (payload: Partial<IOrder>): Promise<IOrder> => {
     ).catch(err =>
       console.error('Failed to notify seller of new order:', err),
     )
+    // Only a trusted seller on the "immediate" setting is paid this early.
+    SellerPayoutServices.releaseIfDue(String((order as any)._id)).catch(err =>
+      console.error('Payout check failed for new order:', err),
+    )
 
     return order
   }
@@ -446,19 +496,25 @@ const updateOrderJourney = async (
     }
   }
 
+  if (
+    deliveryStatus === 'delivered' &&
+    order.chargeModel === 'separate_transfers' &&
+    requester &&
+    !requester.isAdmin &&
+    String((order.buyerId as any)?._id ?? order.buyerId) !== requester.userId
+  ) {
+    throw new ApiError(
+      StatusCodes.BAD_REQUEST,
+      'Delivery is confirmed by the carrier or the buyer. You are paid as soon as it is.',
+    )
+  }
+
   // A cancelled order must not keep the buyer's money, and the item goes back
   // on sale.
   if (deliveryStatus === 'cancelled' && order.deliveryStatus !== 'cancelled') {
     if (order.paymentStatus === 'paid' && order.paymentIntentId) {
       try {
-        await MarketplaceCharge.refundMarketplacePayment({
-          paymentIntentId: order.paymentIntentId,
-          stripeAccountId: await MarketplaceCharge.findChargeAccount({
-            paymentIntentId: order.paymentIntentId,
-            recordedAccountId: order.stripeAccountId,
-            sellerId: order.sellerId?.toString(),
-          }),
-        })
+        await OrderRefundServices.refundOrder(order)
         order.paymentStatus = 'refunded'
       } catch (error: any) {
         throw new ApiError(
@@ -476,9 +532,26 @@ const updateOrderJourney = async (
     }
   }
 
+  // No requester means the carrier reported it. A seller's own "delivered"
+  // (possible on direct charges) is not proof.
+  if (deliveryStatus === 'delivered') {
+    const buyerRef = (order.buyerId as any)?._id ?? order.buyerId
+    const proof = !requester
+      ? 'carrier'
+      : requester.isAdmin
+        ? 'admin'
+        : String(buyerRef) === requester.userId
+          ? 'buyer'
+          : undefined
+    if (proof && !order.deliveryConfirmedBy) order.deliveryConfirmedBy = proof
+  }
+
   order.deliveryStatus = deliveryStatus
   order.trackingDetails.journeyUpdates.push(journeyUpdate)
   await order.save()
+  SellerPayoutServices.releaseIfDue(orderId).catch(err =>
+    console.error(`Payout check failed for order ${orderId}:`, err),
+  )
 
   const buyerUser = order.buyerId as any
   const buyerUserId = buyerUser?._id

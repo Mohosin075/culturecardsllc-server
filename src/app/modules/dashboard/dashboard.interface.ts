@@ -184,7 +184,17 @@ export type ITransactionItem = {
   amount: number
   commission: number
   date: string
-  status: 'Completed' | 'Pending' | 'Failed'
+  status: 'Completed' | 'Pending' | 'Failed' | 'Refunded'
+  /** The real split, on sales AREIS charged itself. Dollars. */
+  breakdown?: {
+    item: number
+    shippingHeld: number
+    tax: number
+    stripeFee: number
+    refunded: number
+    sellerNet: number
+    transferStatus: string
+  }
 }
 
 export type IDashboardPaymentsResponse = {
@@ -284,6 +294,19 @@ export type IPlatformSettings = {
     stripePercent: number
     /** Stripe's flat per-transaction fee, in dollars. Spec: $0.30. */
     stripeFlatFee: number
+  }
+  /** When a seller gets their part of an AREIS-charged sale. */
+  payoutRules?: {
+    /** What sends the money for an ordinary seller. */
+    releaseTrigger: 'delivered' | 'in_transit'
+    trustedSellerEnabled: boolean
+    /** What sends the money once a seller is trusted. */
+    trustedReleaseTrigger: 'delivered' | 'in_transit' | 'immediate'
+    /** Sales with proven delivery a seller needs to be trusted. */
+    trustedMinDeliveredSales: number
+    /** Highest share of refunded / disputed sales a trusted seller may have. */
+    trustedMaxRefundPercent: number
+    trustedMaxDisputePercent: number
   }
   /** Client decisions on trades (docs/TRADE_MANAGEMENT_CLIENT_ANSWERS.md). */
   tradeRules?: {

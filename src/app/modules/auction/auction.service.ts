@@ -20,6 +20,13 @@ import { notifySellerOfNewOrder } from '../order/order.service'
 import { initializeOrderShipping } from '../../../helpers/shippingHelper'
 import { SellerServices } from '../seller/seller.service'
 import { MarketplaceCharge } from '../payment/marketplaceCharge'
+import {
+  chargeSavedCard,
+  orderMoneyFromIntent,
+  platformSaleData,
+  usesPlatformCharge,
+} from '../payment/platformCharge'
+import { SellerPayoutServices } from '../payment/sellerPayout.service'
 import { Chat } from '../chat/chat.model'
 import { Message } from '../message/message.model'
 import { NotificationIntegration } from '../notification/notification.integration'
@@ -910,6 +917,7 @@ const completeAuction = async (
   let isAutoPaid = false
   let autoPayFeeCents = 0
   let autoPayAccountId: string | undefined
+  let autoPayMoney: Awaited<ReturnType<typeof orderMoneyFromIntent>> | null = null
   let paymentIntentId: string | undefined
 
   // Shipping is charged together with the bid. Without a complete saved
@@ -933,21 +941,21 @@ const completeAuction = async (
 
   // 1. Try automatic off-session charge if the winner has saved card details.
   //
-  // This is a direct charge on the seller's connected account: Stripe's fee
-  // comes out of the seller's proceeds and AREIS's cut is taken as the
-  // application fee, so the money is already split by the time the order
-  // exists. If the seller is not payout-ready the charge is refused, and the
-  // winner falls through to the checkout session below.
+  // STRIPE_CHARGE_MODEL decides who charges: the seller's account (the money is
+  // then split right away through the application fee) or AREIS (the seller's
+  // part is held until delivery). If the seller is not payout-ready the charge
+  // is refused, and the winner falls through to the checkout session below.
   if (winner.stripeCustomerId && connectedAccountId && shippingQuote) {
     try {
-      const charge = await MarketplaceCharge.chargeSavedCardDirect({
+      const charge = await chargeSavedCard({
         buyerId: auctionItem.highestBidderId.toString(),
         sellerId: auctionSellerId,
-        totalAmount: totalDue,
         itemSubtotal: auctionItem.currentBid,
-        shippingHeld: shippingDue,
+        shipping: shippingDue,
+        tax: 0,
         // One charge per lot, even if closing is retried.
         idempotencyKey: `auction-win-${auctionItemId}`,
+        transferGroup: `areis_auction_${auctionItemId}`,
         metadata: {
           purchaseType: 'auction_win',
           productId: product._id.toString(),
@@ -962,8 +970,9 @@ const completeAuction = async (
         autoPayFeeCents = charge.saleFeeAmount || 0
         autoPayAccountId = charge.stripeAccountId
         console.log(
-          `[AUTO-PAY] Direct charge succeeded for Auction:${auctionItemId} on ${charge.stripeAccountId} (platform fee ${charge.applicationFeeAmount}¢)`,
+          `[AUTO-PAY] Charge succeeded for Auction:${auctionItemId} on ${charge.stripeAccountId || 'AREIS'} (AREIS fee ${charge.saleFeeAmount}¢)`,
         )
+        if (charge.intent) autoPayMoney = await orderMoneyFromIntent(charge.intent)
       }
     } catch (autoPayError) {
       console.error('[AUTO-PAY] Automatic charge failed. Falling back to checkout session:', autoPayError)
@@ -1005,7 +1014,9 @@ const completeAuction = async (
         totalPaid: totalDue,
         platformFee: autoPayFeeCents / 100,
         shippingHeld: shippingDue,
+        ...autoPayMoney?.amountDetails,
       },
+      ...autoPayMoney?.order,
     }
 
     await initializeOrderShipping(orderPayload, product)
@@ -1013,6 +1024,9 @@ const completeAuction = async (
     const [order] = await Order.create([orderPayload])
     notifySellerOfNewOrder(order as any, product.title, product.images?.[0]).catch(err =>
       console.error('Auto-pay seller notify failed:', err),
+    )
+    SellerPayoutServices.releaseIfDue(String((order as any)._id)).catch(err =>
+      console.error('Auto-pay payout check failed:', err),
     )
 
     // Record partner commission (50/50 split)
@@ -1101,6 +1115,17 @@ const completeAuction = async (
         throw new ApiError(StatusCodes.BAD_REQUEST, 'Winner email not found')
       }
       const fees = await MarketplaceCharge.getFeeSettings()
+      const platformSale = usesPlatformCharge()
+        ? await platformSaleData({
+            buyerId: auctionItem.highestBidderId!.toString(),
+            sellerId: auctionSellerId,
+            itemSubtotal: auctionItem.currentBid,
+            shipping: shippingDue,
+            tax: 0,
+            metadata,
+            transferGroup: `areis_auction_${auctionItemId}`,
+          })
+        : null
       return await stripe.checkout.sessions.create({
           payment_method_types: ['card'],
           line_items: [
@@ -1133,14 +1158,16 @@ const completeAuction = async (
           success_url: `${checkoutReturnBase()}/return?session_id={CHECKOUT_SESSION_ID}`,
           cancel_url: `${checkoutReturnBase()}/cancel`,
           customer_email: winner.email,
-          payment_intent_data: {
-            application_fee_amount:
-              MarketplaceCharge.calculateSaleFee(auctionItem.currentBid, fees) +
-              Math.round(shippingDue * 100),
-          },
+          payment_intent_data: platformSale
+            ? platformSale.intentData
+            : {
+                application_fee_amount:
+                  MarketplaceCharge.calculateSaleFee(auctionItem.currentBid, fees) +
+                  Math.round(shippingDue * 100),
+              },
           metadata,
         }, {
-          stripeAccount: connectedAccountId!,
+          ...(!platformSale && { stripeAccount: connectedAccountId! }),
           idempotencyKey: `auction-winner-checkout-${auctionItemId}`,
         })
     } catch (error) {
@@ -1179,7 +1206,11 @@ const completeAuction = async (
       winnerId: auctionItem.highestBidderId.toString(),
       auctionItemId: auctionItemId,
       checkoutSessionId: stripeSession.id,
-      stripeAccountId: connectedAccountId,
+      // Where the win was charged from; paying it later follows this, not the
+      // setting of that day.
+      ...(usesPlatformCharge()
+        ? { chargeModel: 'separate_transfers' }
+        : { chargeModel: 'direct', stripeAccountId: connectedAccountId }),
       checkoutNeedsAddress: !shippingQuote,
     },
   })

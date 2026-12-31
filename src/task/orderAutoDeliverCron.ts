@@ -21,6 +21,9 @@ export const startOrderAutoDeliverCron = (): void => {
       const eligibleOrders = await Order.find({
         deliveryStatus: 'shipped',
         paymentStatus: 'paid',
+        // The seller of an AREIS-charged order is paid on delivery, so it needs
+        // real proof: the carrier, the buyer, or an admin releasing the payout.
+        chargeModel: { $ne: 'separate_transfers' },
         updatedAt: { $lte: fourteenDaysAgo },
       }).populate('buyerId sellerId productId')
 

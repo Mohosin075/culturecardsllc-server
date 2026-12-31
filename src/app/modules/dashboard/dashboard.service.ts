@@ -11,6 +11,7 @@ import { Notification } from '../notification/notification.model'
 import { Chat } from '../chat/chat.model'
 import { Message } from '../message/message.model'
 import { SystemSettings } from './settings.model'
+import { givenBackCents, sellerPayableCents } from '../payment/sellerPayout.service'
 import { SellerServices } from '../seller/seller.service'
 import { StatusCodes } from 'http-status-codes'
 import ApiError from '../../../errors/ApiError'
@@ -664,9 +665,12 @@ class DashboardService {
     query: Record<string, any>,
   ): Promise<IDashboardPaymentsResponse> {
     try {
-      // 1. Get all successful payments
+      // 1. Get all payments that went through, also those given back since
       const revStart = await revenueStart()
-      const payments = await Payment.find({ status: 'succeeded', createdAt: { $gte: revStart } })
+      const payments = await Payment.find({
+        status: { $in: ['succeeded', 'refunded'] },
+        createdAt: { $gte: revStart },
+      })
         .sort({ createdAt: -1 })
         .populate('userId', 'name fullName email')
 
@@ -674,13 +678,17 @@ class DashboardService {
       // or the configured sale fee for older orders that predate recording it.
       const fees = await MarketplaceCharge.getFeeSettings()
       const salePct = fees.saleFeePercent / 100
-      const paidOrders = await Order.find({ paymentStatus: 'paid', createdAt: { $gte: revStart } })
+      const orders = await Order.find({
+        paymentStatus: { $in: ['paid', 'refunded'] },
+        createdAt: { $gte: revStart },
+      })
+      const paidOrders = orders.filter((o: any) => o.paymentStatus === 'paid')
       const feeOfOrder = (o: any): number =>
-        o.amountDetails?.platformFee > 0
+        o.amountDetails?.platformFee > 0 || o.chargeModel === 'separate_transfers'
           ? o.amountDetails.platformFee
           : parseFloat(((o.amountDetails?.itemSubtotal || 0) * salePct).toFixed(2))
       const orderByPaymentId = new Map<string, any>()
-      paidOrders.forEach((o: any) => {
+      orders.forEach((o: any) => {
         if (o.paymentIntentId) orderByPaymentId.set(o.paymentIntentId, o)
       })
 
@@ -690,11 +698,15 @@ class DashboardService {
 
       const recentTransactions: ITransactionItem[] = payments.map((p: any) => {
         const amount = p.amount || 0
-        totalRevenue += amount
+        const order = orderByPaymentId.get(p.paymentIntentId)
+        // A cancelled or never-shipped order is refunded on the order only.
+        const refunded = p.status === 'refunded' || order?.paymentStatus === 'refunded'
+        if (!refunded) totalRevenue += amount
 
         const purchaseType = p.metadata?.purchaseType || 'purchase'
         let txType: 'Purchase' | 'Trade' | 'Boost' = 'Purchase'
         let commission = 0
+        let breakdown: ITransactionItem['breakdown']
 
         if (purchaseType === 'product_boost') {
           txType = 'Boost'
@@ -704,10 +716,22 @@ class DashboardService {
           commission = amount // 100% commission for trade supplement
         } else {
           txType = 'Purchase'
-          const order = orderByPaymentId.get(p.paymentIntentId)
           commission = order ? feeOfOrder(order) : parseFloat((amount * salePct).toFixed(2))
+          if (order?.chargeModel === 'separate_transfers') {
+            breakdown = {
+              item: order.amountDetails.itemSubtotal,
+              shippingHeld: order.amountDetails.shippingHeld || 0,
+              tax: order.amountDetails.taxes || 0,
+              stripeFee: order.stripeFeeAmount || 0,
+              refunded: givenBackCents(order) / 100,
+              sellerNet: sellerPayableCents(order) / 100,
+              transferStatus: order.transferStatus || 'held',
+            }
+          }
         }
 
+        // Nothing is earned on a sale that was given back.
+        if (refunded) commission = 0
         commissionEarned += commission
 
         return {
@@ -717,7 +741,8 @@ class DashboardService {
           amount,
           commission,
           date: p.createdAt ? new Date(p.createdAt).toISOString().split('T')[0] : '2026-04-24',
-          status: 'Completed',
+          status: refunded ? 'Refunded' : 'Completed',
+          ...(breakdown && { breakdown }),
         }
       })
 
@@ -726,6 +751,15 @@ class DashboardService {
       let pendingPayouts = 0
 
       paidOrders.forEach((o: any) => {
+        if (o.chargeModel === 'separate_transfers') {
+          // Paid means sent, not just delivered.
+          if (o.transferStatus === 'transferred') {
+            completedPayouts += (o.transferAmount || 0) - (o.transferReversedAmount || 0)
+          } else {
+            pendingPayouts += sellerPayableCents(o) / 100
+          }
+          return
+        }
         const sellerShare = parseFloat(((o.amountDetails?.totalPaid || 0) - (o.amountDetails?.shippingHeld || 0) - feeOfOrder(o)).toFixed(2))
         if (o.deliveryStatus === 'delivered') {
           completedPayouts += sellerShare
@@ -1252,6 +1286,7 @@ class DashboardService {
         commissionSettings: settings.commissionSettings,
         marketplaceFees: settings.marketplaceFees,
         tradeRules: (settings as any).tradeRules,
+        payoutRules: settings.payoutRules,
         paymentGateway: settings.paymentGateway,
         notificationSettings: settings.notificationSettings,
         securitySettings: settings.securitySettings,
@@ -1289,6 +1324,12 @@ class DashboardService {
         assignNumbers(settings.marketplaceFees, data.marketplaceFees)
         settings.markModified('marketplaceFees')
       }
+      if (data.payoutRules) {
+        // Mongoose checks the choices and limits on save.
+        for (const [key, value] of Object.entries(data.payoutRules)) {
+          settings.set(`payoutRules.${key}`, value)
+        }
+      }
       if (data.tradeRules) {
         assignNumbers((settings as any).tradeRules, data.tradeRules)
         settings.markModified('tradeRules')
@@ -1318,6 +1359,7 @@ class DashboardService {
         commissionSettings: settings.commissionSettings,
         marketplaceFees: settings.marketplaceFees,
         tradeRules: (settings as any).tradeRules,
+        payoutRules: settings.payoutRules,
         paymentGateway: settings.paymentGateway,
         notificationSettings: settings.notificationSettings,
         securitySettings: settings.securitySettings,

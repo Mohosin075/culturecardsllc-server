@@ -7,6 +7,8 @@ export const PaymentValidations = {
       orderId: z.string().optional(),
       tradeOfferId: z.string().optional(),
       amount: z.number().min(1, 'Amount must be at least 1').optional(),
+      shipping: z.number().nonnegative().optional(),
+      tax: z.number().nonnegative().optional(),
       currency: z.string().default('EUR'),
       productName: z.string().optional(),
       description: z.string().optional(),

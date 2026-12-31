@@ -63,6 +63,21 @@ export default {
      */
     connectWebhookSecret: process.env.STRIPE_CONNECT_WEBHOOK_SECRET,
     paymentSuccess: process.env.SUCCESS_URL,
+    /**
+     * Who charges the buyer on a sale.
+     *  - `direct` (default): the seller's Stripe account does; Stripe's refund
+     *    emails then name the seller.
+     *  - `separate_transfers`: AREIS does, holds the money, and sends the
+     *    seller their part after delivery.
+     * Do NOT turn on `separate_transfers` in production until Stripe has
+     * approved platform-held losses for this account (stripeConnect.service).
+     * Orders remember how they were charged, so switching is safe either way.
+     */
+    chargeModel: (process.env.STRIPE_CHARGE_MODEL?.trim() === 'separate_transfers'
+      ? 'separate_transfers'
+      : 'direct') as 'direct' | 'separate_transfers',
+    /** Follows the account's own name on card statements: "AREIS* MARKETPLACE". */
+    statementSuffix: process.env.STRIPE_STATEMENT_SUFFIX?.trim() || 'MARKETPLACE',
   },
   shipping: {
     /** 'mock' for testing; 'shippo' is the client's choice for launch. */
